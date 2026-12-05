@@ -1,0 +1,4 @@
+- [GuideLens overview](guidelens-overview.md) — DevFest product: goal, 3 modules, 6 components, positioning (Google stack)
+- [GuideLens stack](guidelens-stack.md) — tech stack, API endpoints, Firestore collections, monorepo layout, UI screens
+- [GuideLens critical parts](guidelens-critical-parts.md) — 3 pillars, schema+check types, verification engine, heartbeat loop + function calls, metrics, risks
+- [GuideLens demos](guidelens-demos.md) — model vehicle (video) + small furniture (PDF) demos
