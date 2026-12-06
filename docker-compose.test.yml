@@ -1,4 +1,7 @@
 # CI-style run: unit + e2e tests for the API against the isolated test database.
+# Own project name → own containers/volumes; finishing it never stops the dev stack.
+name: guidelens-test
+
 services:
   api-test:
     build:
@@ -12,3 +15,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # Nothing published to the host: runs next to the dev stack without port clashes.
+  db:
+    ports: !reset []
+  storage:
+    ports: !reset []

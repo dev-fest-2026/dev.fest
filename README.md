@@ -100,6 +100,41 @@ Demo users (dev seed): `admin@guidelens.local`, `instructor@guidelens.local`, `i
 
 `users` · `user_sessions` · `tasks` → `task_steps` → `step_media` (reference images/videos) · `media_assets` (every upload + its automatic check results) · `attempts` (an intern doing a task) → `step_submissions` (photo/video proof, supervisor verdict, `ai_result` reserved for later AI checks).
 
+## Admin: tasks and verified uploads (Phase 2)
+
+Sign in as an instructor or admin at `http://localhost:3000/login` → **Tasks** (`/admin/tasks`). Interns who open `/admin` see "Not allowed".
+
+- **Task list**: filter by status, create a task (it starts as a draft).
+- **Task editor** (`/admin/tasks/:id`): edit the title and description; add, edit, reorder and delete steps; attach reference photos and videos to each step.
+- **Draft → Published → Archived.** Only drafts can be edited ("Unpublish to edit"). Publishing needs at least one step; otherwise the page lists what's missing. Interns only see published tasks.
+
+Every upload is checked on the server **before** it is kept. A file that fails any check is deleted, and the API answers `422` with the result of each check:
+
+| Check | Rule |
+|---|---|
+| File type | Read from the file's own bytes, not its name: JPEG, PNG, WebP · MP4, WebM, MOV |
+| Size | Images up to 10 MB, videos up to 100 MB |
+| Opens | The image or video can be read |
+| Picture size | At least 320×240 |
+| Length | Videos up to 60 s |
+
+The limits are in `packages/shared/src/media-limits.ts`, shared by the API and the web app.
+
+| Method | Path | Who |
+|---|---|---|
+| POST | `/api/media` (multipart, field `file`) | signed in |
+| GET | `/api/media/:id`, `/api/media/:id/content` | staff, the uploader, or anyone for media on a published task |
+| DELETE | `/api/media/:id` | staff or the uploader (`409` while it is in use) |
+| GET | `/api/tasks?status=`, `/api/tasks/:id` | signed in (interns: published only) |
+| POST | `/api/tasks` | staff |
+| PATCH / DELETE | `/api/tasks/:id` | staff, drafts only |
+| POST | `/api/tasks/:id/publish` · `/draft` · `/archive` | staff |
+| POST | `/api/tasks/:id/steps` | staff |
+| PUT | `/api/tasks/:id/steps/order` `{ stepIds }` | staff |
+| PATCH / DELETE | `/api/tasks/:id/steps/:stepId` | staff |
+| POST | `/api/tasks/:id/steps/:stepId/media` `{ mediaId }` | staff |
+| DELETE | `/api/tasks/:id/steps/:stepId/media/:mediaId` | staff |
+
 ## Useful endpoints
 - `GET http://localhost:4000/api/health` → `{"status":"ok","database":"up","storage":"up"}`
 - `http://localhost:3000/manifest.webmanifest` → PWA manifest

@@ -1,6 +1,7 @@
 import {
   MEDIA_KINDS,
   MEDIA_STATUSES,
+  type MediaCheckResult,
   type MediaKind,
   type MediaStatus,
 } from '@guidelens/shared';
@@ -16,13 +17,6 @@ import {
 } from 'typeorm';
 import { numericTransformer } from '../database/transformers.js';
 import { User } from '../users/user.entity.js';
-
-/** Result of one automatic upload check, e.g. { id: 'max-size', passed: true }. */
-export interface MediaCheckResult {
-  id: string;
-  passed: boolean;
-  message?: string;
-}
 
 /** Any uploaded image or video: instructor reference media and intern evidence alike. */
 @Entity({ name: 'media_assets' })
