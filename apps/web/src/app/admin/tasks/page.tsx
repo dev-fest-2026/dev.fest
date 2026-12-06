@@ -19,9 +19,9 @@ import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusChip } from '@/components/StatusChip';
-import type { TaskStatus } from '@guidelens/shared';
+import { STAFF_ROLES, type TaskStatus } from '@guidelens/shared';
 import { useTaskList } from '@/lib/tasks';
-import { StaffGate } from '../_components/StaffGate';
+import { AuthGate } from '@/components/AuthGate';
 import { NewTaskDialog } from './_components/NewTaskDialog';
 
 const FILTERS: Array<{ value: TaskStatus | 'all'; label: string }> = [
@@ -35,9 +35,9 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 
 export default function TasksPage() {
   return (
-    <StaffGate>
+    <AuthGate roles={STAFF_ROLES} notAllowed="The admin area is for instructors and admins.">
       <TaskList />
-    </StaffGate>
+    </AuthGate>
   );
 }
 

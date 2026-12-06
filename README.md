@@ -135,6 +135,26 @@ The limits are in `packages/shared/src/media-limits.ts`, shared by the API and t
 | POST | `/api/tasks/:id/steps/:stepId/media` `{ mediaId }` | staff |
 | DELETE | `/api/tasks/:id/steps/:stepId/media/:mediaId` | staff |
 
+## Intern app: camera proof (Phase 3)
+
+Sign in as an intern at `http://localhost:3000/login` → **Your tasks** (`/`). Staff who open the intern pages see "Not allowed" with a button to the admin area.
+
+- Open a task → **Start task** (or **Continue**). Each step shows the instruction, what "done" looks like and the reference media.
+- **Take photo** / **Record video** opens the full-screen camera (back camera first, switch camera, light where the phone has one). Videos stop by themselves just under 60 s and have no sound, so only camera access is asked for.
+- Before upload the phone checks the picture: **too dark** or **blurry** shows a warning (the intern can still send it). Then **Retake** or **Use this**.
+- **Use this** uploads with a progress bar, retries up to 3 times if the network or server fails, and the server runs the same upload checks as for admin files.
+- A sent step shows **Pending — waiting for review**. It can be retaken until it is approved (review comes in Phase 4).
+- If the camera can't open (blocked, none, or the page isn't on https), the app says why and offers **Choose a file**.
+
+The camera needs a secure page: `localhost` works on the computer; on a phone use https (`pnpm --filter web dev:https`, or the prod stack behind https). The camera code is in `apps/web/src/components/camera/`; it has an empty overlay layer reserved for AR guides.
+
+| Method | Path | Who |
+|---|---|---|
+| POST | `/api/attempts` `{ taskId }` | intern (201 new, 200 resumes the one in progress) |
+| GET | `/api/attempts?taskId=` | signed in: own attempts |
+| GET | `/api/attempts/:id` | the intern, or staff |
+| POST | `/api/attempts/:id/steps/:stepId/submission` `{ mediaId }` | the intern (own, checked file; replaces a pending proof; `409` once approved) |
+
 ## Useful endpoints
 - `GET http://localhost:4000/api/health` → `{"status":"ok","database":"up","storage":"up"}`
 - `http://localhost:3000/manifest.webmanifest` → PWA manifest

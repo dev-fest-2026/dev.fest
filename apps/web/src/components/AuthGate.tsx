@@ -2,18 +2,27 @@
 import { useEffect, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import type { UserRole } from '@guidelens/shared';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import Typography from '@mui/material/Typography';
-import { isStaffRole, useAuth } from '@/lib/auth';
+import { homeFor, useAuth } from '@/lib/auth';
+
+interface AuthGateProps {
+  /** Who may see the page; any signed-in user when omitted. */
+  roles?: readonly UserRole[];
+  /** Shown to a signed-in user without one of `roles`. */
+  notAllowed?: string;
+  children: ReactNode;
+}
 
 /**
- * Staff only: signed-out users go to /login; interns see "Not allowed".
- * Each admin page wraps itself in this, so the layout always renders its children
+ * Signed-out users go to /login; users without one of `roles` see "Not allowed".
+ * Each page wraps itself in this, so layouts always render their children
  * (Next.js validates every segment for instant navigation).
  */
-export function StaffGate({ children }: { children: ReactNode }) {
+export function AuthGate({ roles, notAllowed = 'This page is not for your role.', children }: AuthGateProps) {
   const { user } = useAuth();
   const router = useRouter();
 
@@ -29,16 +38,16 @@ export function StaffGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!isStaffRole(user.role)) {
+  if (roles && !roles.includes(user.role)) {
     return (
       <Box sx={{ py: 3 }}>
         <Typography variant="h4" component="h1" gutterBottom>
           Not allowed
         </Typography>
         <Typography color="text.secondary" sx={{ mb: 3 }}>
-          The admin area is for instructors and admins.
+          {notAllowed}
         </Typography>
-        <Button component={Link} href="/" variant="contained">
+        <Button component={Link} href={homeFor(user)} variant="contained">
           Go to home
         </Button>
       </Box>

@@ -13,7 +13,7 @@ import { isStaffRole, useAuth } from '@/lib/auth';
 
 const NAV = [{ href: '/admin/tasks', label: 'Tasks' }];
 
-/** Admin shell. Always renders its children; each page guards itself with StaffGate. */
+/** Admin shell. Always renders its children; each page guards itself with AuthGate. */
 export default function AdminLayout({ children }: { children: ReactNode }) {
   return (
     <Box sx={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>

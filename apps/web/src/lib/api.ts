@@ -83,3 +83,19 @@ export function uploadFile<T>(
     xhr.send(form);
   });
 }
+
+/**
+ * Runs `attempt` again when the network drops or the server fails (status 0 or 5xx),
+ * waiting a little longer each time. Answers such as 4xx are final and thrown at once.
+ */
+export async function withRetry<T>(attempt: () => Promise<T>, { tries = 3, delayMs = 1000 } = {}): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await attempt();
+    } catch (error) {
+      const retryable = error instanceof ApiError && (error.status === 0 || error.status >= 500);
+      if (!retryable || n >= tries) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delayMs * n));
+    }
+  }
+}

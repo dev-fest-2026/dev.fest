@@ -7,6 +7,7 @@ import { validateEnv } from './config/env.validation.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthController } from './health/health.controller.js';
 import { MediaModule } from './media/media.module.js';
+import { AttemptsModule } from './attempts/attempts.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { MediaStorageModule } from './storage/media-storage.module.js';
 
@@ -25,6 +26,7 @@ const nodeEnv = process.env.NODE_ENV ?? 'development';
     AuthModule,
     MediaModule,
     TasksModule,
+    AttemptsModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

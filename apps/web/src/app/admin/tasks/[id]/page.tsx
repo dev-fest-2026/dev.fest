@@ -13,13 +13,13 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { updateTaskSchema, type PublishProblems, type TaskDetail } from '@guidelens/shared';
+import { STAFF_ROLES, updateTaskSchema, type PublishProblems, type TaskDetail } from '@guidelens/shared';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusChip } from '@/components/StatusChip';
 import { ApiError } from '@/lib/api';
 import { useDeleteTask, useTask, useTaskActions } from '@/lib/tasks';
-import { StaffGate } from '../../_components/StaffGate';
+import { AuthGate } from '@/components/AuthGate';
 import { AddStepForm } from '../_components/AddStepForm';
 import { StepCard } from '../_components/StepCard';
 
@@ -32,9 +32,9 @@ const backLink = (
 
 export default function TaskEditorPage() {
   return (
-    <StaffGate>
+    <AuthGate roles={STAFF_ROLES} notAllowed="The admin area is for instructors and admins.">
       <TaskEditor />
-    </StaffGate>
+    </AuthGate>
   );
 }
 
