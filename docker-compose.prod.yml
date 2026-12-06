@@ -1,0 +1,63 @@
+# Production-like stack: optimised images, no source mounts, DB not exposed.
+# Needs a root .env (copy .env.example) — compose fails fast if a password/secret is missing.
+# DB and object storage are not exposed to the host; only the api (4000) and web (3000) are.
+# Separate project name → its own containers and DB volume, never mixed with dev data.
+name: guidelens-prod
+
+services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-guidelens}
+    ports: !reset []
+
+  storage:
+    environment:
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY in .env}
+    ports: !reset []
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: runner
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_USER: ${POSTGRES_USER:-guidelens}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_NAME: ${POSTGRES_DB:-guidelens}
+      DATABASE_SSL: "false"
+      DATABASE_MIGRATIONS_RUN: "true"
+      SESSION_COOKIE_SECURE: "true"
+      STORAGE_DRIVER: s3
+      S3_ENDPOINT: http://storage:8333
+      S3_REGION: us-east-1
+      S3_BUCKET: ${S3_BUCKET:-guidelens-media}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-guidelens}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      S3_FORCE_PATH_STYLE: "true"
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+      storage:
+        condition: service_started
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: runner
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api}
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api

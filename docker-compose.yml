@@ -1,0 +1,44 @@
+# Base: PostgreSQL + S3-compatible storage. Combine with an override file:
+#   dev : docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#   test: docker compose -f docker-compose.yml -f docker-compose.test.yml up --abort-on-container-exit
+#   prod: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Just the infra (run apps natively): docker compose up -d
+name: guidelens
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-guidelens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-guidelens}
+      POSTGRES_DB: ${POSTGRES_DB:-guidelens_dev}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./docker/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/10-init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # S3-compatible object storage (SeaweedFS "mini": all-in-one, for dev/small setups)
+  # for uploaded images and videos. Creates the bucket on startup if missing.
+  storage:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    command: ["mini", "-dir=/data", "-s3.port=8333", "-admin.ui=false"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-guidelens}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-guidelens-dev-secret}
+      S3_BUCKET: ${S3_BUCKET:-guidelens-media}
+    ports:
+      - "${S3_PORT:-8333}:8333"
+    volumes:
+      - objdata:/data
+
+volumes:
+  pgdata:
+  objdata:

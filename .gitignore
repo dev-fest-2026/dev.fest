@@ -1,0 +1,20 @@
+node_modules
+.pnpm-store
+.turbo
+dist
+.next
+out
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# env: commit only non-secret dev/test defaults and *.example files
+.env
+.env*.local
+.env.production
+.env.docker
+
+# IDE / OS
+.idea
+.vscode
+.DS_Store

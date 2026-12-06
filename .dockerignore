@@ -1,0 +1,12 @@
+**/node_modules
+**/.next
+**/dist
+**/.turbo
+**/coverage
+**/.env
+**/.env*.local
+**/.env.production
+.git
+.idea
+.vscode
+**/.DS_Store

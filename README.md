@@ -1,18 +1,108 @@
-# GuideLens AI — DevFest 2026
+# GuideLens — monorepo
 
-GuideLens AI is a mobile-first web app (Gemini API, Gemini Live API, Firebase, Google Cloud) that turns expert videos/manuals into step-by-step workflows, then guides and verifies a user performing the task through the camera, in real time.
+Camera-guided, step-by-step training for interns (MVP).
 
-Built for the Google DevFest Buildathon.
+**Status:** Phase 1 (foundations) done — login + roles, file storage, database schema, demo data. Next: Phase 2 (admin task editor + verified uploads).
 
-## Project knowledge
+| Part | Tech | Path | Port |
+|---|---|---|---|
+| Intern app (PWA) | Next.js 16 (App Router) + MUI 9 | `apps/web` | 3000 |
+| Backend API | NestJS 12 + TypeORM | `apps/api` | 4000 (`/api` prefix) |
+| Database | PostgreSQL 18 (Docker) | `docker-compose.yml` | 5433 on host |
+| File storage | SeaweedFS, S3-compatible (Docker) | `docker-compose.yml` | 8333 on host |
+| Shared schemas | Zod (roles, statuses, upload limits, request shapes) | `packages/shared` | – |
+| Monorepo | Turborepo + pnpm workspaces | `turbo.json` | – |
 
-The `memory/` folder holds the team's shared design notes — read these before writing code:
+`@guidelens/shared` is used by both apps, so the API and the web app validate with the same rules.
 
-- [memory/guidelens-overview.md](memory/guidelens-overview.md) — product goal, 3 modules, 6 components, positioning
-- [memory/guidelens-stack.md](memory/guidelens-stack.md) — tech stack, API endpoints, Firestore collections, repo layout, UI screens
-- [memory/guidelens-critical-parts.md](memory/guidelens-critical-parts.md) — the 3 pillars, workflow schema, verification engine, proactive/heartbeat loop, metrics, risks
-- [memory/guidelens-demos.md](memory/guidelens-demos.md) — the two competition demos (model vehicle + small furniture)
+## Prerequisites
+Node ≥ 22 (images use Node 24), pnpm 12, Docker with Compose v2.
 
-## Status
+```bash
+pnpm install
+```
 
-Design phase complete. Next: build the shared Universal Task Workflow Schema (Zod) in `packages/shared`, then the backend ingestion + verification APIs.
+## Environments
+
+| Env | API env file | Web env file | Database |
+|---|---|---|---|
+| development | `apps/api/.env.development` | `apps/web/.env.development` | `guidelens_dev` |
+| test | `apps/api/.env.test` | `apps/web/.env.test` | `guidelens_test` |
+| production | `.env.production.example` → real values in your host / root `.env` | build arg `NEXT_PUBLIC_API_URL` | `guidelens` (own volume) |
+
+The dev/test files hold only local, non-secret defaults and are committed. Put personal overrides in `*.local` files (git-ignored). Never commit `.env` or `.env.production`.
+
+> The Docker DB is mapped to host port **5433** so it doesn't clash with a Postgres already running on 5432.
+>
+> Tests use `STORAGE_DRIVER=memory`, so they need only Postgres. Locally without Docker storage you can also use `STORAGE_DRIVER=local`.
+
+## Day-to-day (apps on your machine, DB in Docker — fastest)
+
+```bash
+docker compose up -d         # Postgres (guidelens_dev + guidelens_test) + S3 storage (bucket auto-created)
+pnpm db:migrate              # apply migrations
+pnpm db:seed                 # demo users + demo task (safe to re-run)
+pnpm dev                     # web :3000 + api :4000 via Turborepo
+```
+
+Camera access on a phone needs HTTPS: `pnpm --filter web dev:https`.
+
+## Everything in Docker
+
+```bash
+pnpm docker:dev     # db + api + web with hot reload (migrations run on boot)
+pnpm docker:down
+pnpm docker:test    # runs API unit + e2e tests against guidelens_test, exits with the result
+POSTGRES_PASSWORD=... S3_SECRET_ACCESS_KEY=... pnpm docker:prod   # or set them in a root .env (see .env.example)
+pnpm docker:prod:down
+```
+
+## Database migrations (TypeORM)
+
+Schema changes go through migrations only (`synchronize` is off). Files live in `apps/api/src/database/migrations`.
+
+```bash
+pnpm --filter api db:migrate                                         # run pending
+pnpm --filter api db:migrate:revert                                  # undo last
+pnpm --filter api db:migrate:generate src/database/migrations/AddX   # diff entities → migration
+pnpm --filter api db:migrate:create   src/database/migrations/AddX   # empty migration
+NODE_ENV=test pnpm --filter api db:migrate                           # against the test DB
+```
+
+In Docker/production the API applies pending migrations on start (`DATABASE_MIGRATIONS_RUN=true`). The seed refuses to run in production unless `ALLOW_PROD_SEED=true`.
+
+## Quality checks
+
+```bash
+pnpm build
+pnpm check-types
+pnpm lint
+pnpm test        # unit
+pnpm test:e2e    # needs the DB running
+```
+
+## Login and roles
+
+- Email + password → server-side session in an **httpOnly cookie** (`@nestjs/authentication`, sessions stored in Postgres `user_sessions`). The web app must call the API with `credentials: 'include'`.
+- Every API route requires login unless marked `@Public()`. Limit a route by role with `@Roles('admin', 'instructor')`.
+- Roles: `admin`, `instructor` (both "staff": manage guides, review work), `intern`.
+- Logins posted from websites not in `CORS_ORIGIN` are refused (CSRF protection).
+
+Demo users (dev seed): `admin@guidelens.local`, `instructor@guidelens.local`, `intern@guidelens.local`. Their shared password is `SEED_USER_PASSWORD` in `apps/api/.env.development` (local dev only).
+
+| Method | Path | Who |
+|---|---|---|
+| POST | `/api/auth/login` `{ email, password }` | anyone |
+| POST | `/api/auth/logout` | signed in |
+| GET | `/api/auth/me` | signed in |
+
+## Data model (Phase 1)
+
+`users` · `user_sessions` · `tasks` → `task_steps` → `step_media` (reference images/videos) · `media_assets` (every upload + its automatic check results) · `attempts` (an intern doing a task) → `step_submissions` (photo/video proof, supervisor verdict, `ai_result` reserved for later AI checks).
+
+## Useful endpoints
+- `GET http://localhost:4000/api/health` → `{"status":"ok","database":"up","storage":"up"}`
+- `http://localhost:3000/manifest.webmanifest` → PWA manifest
+
+## Docs followed
+[Turborepo](https://turborepo.dev/docs) · [Next.js](https://nextjs.org/docs) (PWA guide, standalone output) · [MUI](https://mui.com/material-ui) (Next.js App Router integration) · [NestJS](https://docs.nestjs.com/) (configuration, TypeORM, `@nestjs/authentication`, `@nestjs/storage`)

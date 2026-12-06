@@ -1,0 +1,14 @@
+# CI-style run: unit + e2e tests for the API against the isolated test database.
+services:
+  api-test:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: test
+    env_file: apps/api/.env.test
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+    depends_on:
+      db:
+        condition: service_healthy
