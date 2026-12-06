@@ -11,6 +11,7 @@ export function toMediaDto(asset: MediaAsset): MediaAssetDto {
     width: asset.width,
     height: asset.height,
     durationSeconds: asset.durationSeconds,
+    pageCount: asset.pageCount,
     originalFilename: asset.originalFilename,
     checkResults: asset.checkResults,
     contentPath: `/api/media/${asset.id}/content`,

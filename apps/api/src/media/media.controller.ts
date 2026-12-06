@@ -21,12 +21,16 @@ import { CurrentUser } from '@nestjs/authentication';
 import { serveFile, uploadToDisk, type StoredUpload } from '@nestjs/storage';
 import type { Request, Response } from 'express';
 import { MEDIA_DISK } from '../storage/media-disk.js';
-import { detectVideoType } from './media-checks.js';
+import { detectExtraType } from './media-checks.js';
 import { toMediaDto } from './media.mapper.js';
 import { MediaService } from './media.service.js';
 
-const ALLOWED_TYPES = [...MEDIA_LIMITS.image.contentTypes, ...MEDIA_LIMITS.video.contentTypes];
-const MAX_BYTES = Math.max(MEDIA_LIMITS.image.maxBytes, MEDIA_LIMITS.video.maxBytes);
+const ALLOWED_TYPES = [
+  ...MEDIA_LIMITS.image.contentTypes,
+  ...MEDIA_LIMITS.video.contentTypes,
+  ...MEDIA_LIMITS.pdf.contentTypes,
+];
+const MAX_BYTES = Math.max(MEDIA_LIMITS.image.maxBytes, MEDIA_LIMITS.video.maxBytes, MEDIA_LIMITS.pdf.maxBytes);
 
 @Controller('media')
 export class MediaController {
@@ -34,7 +38,8 @@ export class MediaController {
 
   /**
    * multipart/form-data with one `file` field. The type is detected from the bytes before
-   * anything is stored (415 otherwise); over 100 MB is refused (413). Then the checks run (422 on failure).
+   * anything is stored (415 otherwise): images, videos and PDF manuals; over 100 MB is refused (413).
+   * Then the per-kind checks run (422 on failure).
    */
   @Post()
   @UseInterceptors(
@@ -42,7 +47,7 @@ export class MediaController {
       storage: uploadToDisk({
         disk: MEDIA_DISK,
         contentTypes: ALLOWED_TYPES,
-        detectContentType: (bytes) => detectVideoType(bytes),
+        detectContentType: (bytes) => detectExtraType(bytes),
         contentTypeSampleBytes: 64,
         key: (file) => {
           const now = new Date();

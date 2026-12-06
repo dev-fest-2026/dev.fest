@@ -10,6 +10,7 @@ import {
   type MediaRejected,
   type PublicUser,
   STAFF_ROLES,
+  VISUAL_MEDIA_KINDS,
 } from '@guidelens/shared';
 import { InjectDisk, type StorageDisk, type StoredUpload } from '@nestjs/storage';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -17,11 +18,16 @@ import { Repository } from 'typeorm';
 import { StepSubmission } from '../attempts/step-submission.entity.js';
 import { MEDIA_DISK } from '../storage/media-disk.js';
 import { StepMedia } from '../tasks/step-media.entity.js';
+import { Task } from '../tasks/task.entity.js';
 import { MediaAsset } from './media-asset.entity.js';
 import { evaluateMedia } from './media-checks.js';
 import { MediaProbeService } from './media-probe.service.js';
 
 export const isStaff = (user: PublicUser) => (STAFF_ROLES as readonly string[]).includes(user.role);
+
+/** Photos and videos; a PDF is only ever a source manual. */
+export const isVisualMedia = (asset: Pick<MediaAsset, 'kind'>) =>
+  (VISUAL_MEDIA_KINDS as readonly string[]).includes(asset.kind);
 
 @Injectable()
 export class MediaService {
@@ -29,6 +35,7 @@ export class MediaService {
     @InjectRepository(MediaAsset) private readonly assets: Repository<MediaAsset>,
     @InjectRepository(StepMedia) private readonly stepMedia: Repository<StepMedia>,
     @InjectRepository(StepSubmission) private readonly submissions: Repository<StepSubmission>,
+    @InjectRepository(Task) private readonly tasks: Repository<Task>,
     @InjectDisk(MEDIA_DISK) private readonly disk: StorageDisk,
     private readonly probe: MediaProbeService,
   ) {}
@@ -52,6 +59,7 @@ export class MediaService {
       width: facts.width,
       height: facts.height,
       durationSeconds: facts.durationSeconds,
+      pageCount: facts.pageCount,
       readable: facts.readable,
     });
 
@@ -77,6 +85,7 @@ export class MediaService {
         width: facts.width,
         height: facts.height,
         durationSeconds: facts.durationSeconds,
+        pageCount: facts.pageCount,
         checksumSha256: facts.checksumSha256,
         checkResults: checks,
       }),
@@ -103,18 +112,19 @@ export class MediaService {
     return asset;
   }
 
-  /** Deletes an unused file. Owner or staff; refused while a step or a submission uses it. */
+  /** Deletes an unused file. Owner or staff; refused while a step, a submission or a task (as its manual) uses it. */
   async remove(id: string, user: PublicUser): Promise<void> {
     const asset = await this.findVisible(id, user);
     if (!isStaff(user) && asset.uploadedById !== user.id) {
       throw new ForbiddenException('You can only delete your own uploads');
     }
-    const [onStep, onSubmission] = await Promise.all([
+    const [onStep, onSubmission, asSource] = await Promise.all([
       this.stepMedia.existsBy({ mediaId: id }),
       this.submissions.existsBy({ mediaId: id }),
+      this.tasks.existsBy({ sourceMediaId: id }),
     ]);
-    if (onStep || onSubmission) {
-      throw new ConflictException('This file is still used by a step or a submission');
+    if (onStep || onSubmission || asSource) {
+      throw new ConflictException('This file is still used by a step, a submission or a task');
     }
     await this.assets.delete({ id });
     await this.disk.delete(asset.storageKey);

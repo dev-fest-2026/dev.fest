@@ -11,5 +11,6 @@ import { TasksService } from './tasks.service.js';
   imports: [TypeOrmModule.forFeature([Task, TaskStep, StepMedia, MediaAsset])],
   controllers: [TasksController],
   providers: [TasksService],
+  exports: [TasksService],
 })
 export class TasksModule {}

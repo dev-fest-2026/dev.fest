@@ -14,11 +14,15 @@ import type {
   UpdateStepInput,
   UpdateTaskInput,
 } from '@guidelens/shared';
+import { EMPTY_STEP_KNOWLEDGE } from '@guidelens/shared';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { MediaAsset } from '../media/media-asset.entity.js';
-import { isStaff } from '../media/media.service.js';
+import { isStaff, isVisualMedia } from '../media/media.service.js';
 import { StepMedia } from './step-media.entity.js';
+import { applyKnowledge } from './step-knowledge.js';
+import { taskIssues } from './tasks.mapper.js';
+import { blockingMessages } from './workflow-lint.js';
 import { TaskStep } from './task-step.entity.js';
 import { Task } from './task.entity.js';
 
@@ -26,7 +30,8 @@ import { Task } from './task.entity.js';
  * Rules:
  * - Interns see published tasks only; staff see everything.
  * - Only drafts can be edited (task, steps, step media). Unpublish to edit a published task.
- * - Publishing needs at least one step.
+ * - Publishing needs a workflow without blocking issues (see workflow-lint.ts): at least one
+ *   step, and every step has an instruction and a mandatory verification criterion.
  */
 @Injectable()
 export class TasksService {
@@ -60,7 +65,7 @@ export class TasksService {
   async get(id: string, user: PublicUser): Promise<Task> {
     const task = await this.tasks.findOne({
       where: { id },
-      relations: { steps: { media: { media: true } } },
+      relations: { steps: { media: { media: true } }, sourceMedia: true },
     });
     if (!task || (!isStaff(user) && task.status !== 'published')) {
       throw new NotFoundException('Task not found');
@@ -98,7 +103,7 @@ export class TasksService {
     if (task.status === 'archived') {
       throw new ConflictException('Restore the task to draft before publishing it');
     }
-    const problems = this.publishProblems(task);
+    const problems = blockingMessages(taskIssues(task));
     if (problems.length > 0) {
       const body: PublishProblems = {
         statusCode: 422,
@@ -129,15 +134,16 @@ export class TasksService {
   async addStep(taskId: string, input: CreateStepInput, user: PublicUser): Promise<Task> {
     await this.getDraft(taskId, user);
     const last = await this.steps.maximum('position', { taskId });
-    await this.steps.save(
-      this.steps.create({
-        taskId,
-        position: (last ?? 0) + 1,
-        title: input.title,
-        instruction: input.instruction,
-        expectedResult: input.expectedResult ?? null,
-      }),
-    );
+    const step = this.steps.create({
+      taskId,
+      position: (last ?? 0) + 1,
+      title: input.title,
+      instruction: input.instruction,
+      expectedResult: input.expectedResult ?? null,
+      ...EMPTY_STEP_KNOWLEDGE,
+    });
+    applyKnowledge(step, input);
+    await this.steps.save(step);
     await this.touch(taskId);
     return this.get(taskId, user);
   }
@@ -148,6 +154,7 @@ export class TasksService {
     if (input.title !== undefined) step.title = input.title;
     if (input.instruction !== undefined) step.instruction = input.instruction;
     if (input.expectedResult !== undefined) step.expectedResult = input.expectedResult ?? null;
+    applyKnowledge(step, input);
     await this.steps.save(step);
     await this.touch(taskId);
     return this.get(taskId, user);
@@ -158,7 +165,13 @@ export class TasksService {
     await this.getStep(taskId, stepId);
     await this.dataSource.transaction(async (tx) => {
       await tx.delete(TaskStep, { id: stepId });
-      await this.renumber(tx.getRepository(TaskStep), taskId);
+      const repo = tx.getRepository(TaskStep);
+      for (const other of await repo.find({ where: { taskId } })) {
+        if (other.dependsOn.includes(stepId)) {
+          await repo.update({ id: other.id }, { dependsOn: other.dependsOn.filter((d) => d !== stepId) });
+        }
+      }
+      await this.renumber(repo, taskId);
     });
     await this.touch(taskId);
     return this.get(taskId, user);
@@ -189,6 +202,7 @@ export class TasksService {
     const asset = await this.media.findOneBy({ id: mediaId });
     if (!asset) throw new NotFoundException('Media not found');
     if (asset.status !== 'ready') throw new ConflictException('Only files that passed the checks can be attached');
+    if (!isVisualMedia(asset)) throw new UnprocessableEntityException('Reference media must be a photo or a video');
     if (await this.stepMedia.existsBy({ stepId, mediaId })) return this.get(taskId, user);
 
     const last = await this.stepMedia.maximum('position', { stepId });
@@ -206,16 +220,6 @@ export class TasksService {
   }
 
   // ---- helpers ----
-
-  private publishProblems(task: Task): string[] {
-    const steps = task.steps ?? [];
-    const problems: string[] = [];
-    if (steps.length === 0) problems.push('Add at least one step');
-    for (const step of [...steps].sort((a, b) => a.position - b.position)) {
-      if (!step.instruction.trim()) problems.push(`Step ${step.position} has no instruction`);
-    }
-    return problems;
-  }
 
   private async getDraft(id: string, user: PublicUser, message = 'Unpublish the task to edit it') {
     const task = await this.tasks.findOneBy({ id });

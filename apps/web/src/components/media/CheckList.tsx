@@ -12,6 +12,7 @@ export const CHECK_LABELS: Record<MediaCheckId, string> = {
   readable: 'File opens',
   'min-resolution': 'Picture size',
   'max-duration': 'Video length',
+  'max-pages': 'Page count',
 };
 
 /** The automatic upload checks, passed or failed, with what was measured. */

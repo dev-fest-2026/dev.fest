@@ -9,6 +9,8 @@ import { HealthController } from './health/health.controller.js';
 import { MediaModule } from './media/media.module.js';
 import { AttemptsModule } from './attempts/attempts.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
+import { GeminiModule } from './gemini/gemini.module.js';
+import { IngestionModule } from './ingestion/ingestion.module.js';
 import { MediaStorageModule } from './storage/media-storage.module.js';
 
 const nodeEnv = process.env.NODE_ENV ?? 'development';
@@ -27,6 +29,8 @@ const nodeEnv = process.env.NODE_ENV ?? 'development';
     MediaModule,
     TasksModule,
     AttemptsModule,
+    GeminiModule,
+    IngestionModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

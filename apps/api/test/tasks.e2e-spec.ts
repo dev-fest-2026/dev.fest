@@ -54,9 +54,9 @@ describe('Tasks and steps (e2e)', () => {
 
     // two steps, numbered in order
     await http().post(`${base}/steps`).set('Cookie', staffCookie)
-      .send({ title: 'Loosen nuts', instruction: 'Half a turn each' }).expect(201);
+      .send({ title: 'Loosen nuts', instruction: 'Half a turn each', verificationCriteria: [{ type: 'outcome', condition: 'Step result is visible', mandatory: true }] }).expect(201);
     const two = await http().post(`${base}/steps`).set('Cookie', staffCookie)
-      .send({ title: 'Jack up', instruction: 'At the jacking point', expectedResult: 'Tyre off the ground' })
+      .send({ title: 'Jack up', instruction: 'At the jacking point', expectedResult: 'Tyre off the ground', verificationCriteria: [{ type: 'outcome', condition: 'Step result is visible', mandatory: true }] })
       .expect(201);
     const [first, second] = (two.body as TaskDetail).steps;
     expect([first!.position, second!.position]).toEqual([1, 2]);

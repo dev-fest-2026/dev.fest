@@ -5,14 +5,15 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import type { PublicUser } from '@guidelens/shared';
+import type { PublicUser, StepContext } from '@guidelens/shared';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { MediaAsset } from '../media/media-asset.entity.js';
-import { isStaff } from '../media/media.service.js';
+import { isStaff, isVisualMedia } from '../media/media.service.js';
 import { StepMedia } from '../tasks/step-media.entity.js';
 import { TaskStep } from '../tasks/task-step.entity.js';
 import { Task } from '../tasks/task.entity.js';
+import { toStepDto } from '../tasks/tasks.mapper.js';
 import { Attempt } from './attempt.entity.js';
 import { StepSubmission } from './step-submission.entity.js';
 
@@ -77,6 +78,7 @@ export class AttemptsService {
 
     const asset = await this.media.findOneBy({ id: mediaId });
     if (!asset || asset.uploadedById !== user.id) throw new NotFoundException('Media not found');
+    if (!isVisualMedia(asset)) throw new UnprocessableEntityException('Proof must be a photo or a video');
     if (asset.status !== 'ready') {
       throw new UnprocessableEntityException('Only files that passed the checks can be submitted');
     }
@@ -99,6 +101,31 @@ export class AttemptsService {
 
     await this.attempts.update({ id: attemptId }, { currentStepId: await this.nextStepId(attempt) });
     return this.load(attemptId);
+  }
+
+  /** The current step with everything needed to guide and verify it (see StepContext). */
+  async context(id: string, user: PublicUser): Promise<StepContext> {
+    const attempt = await this.get(id, user);
+    const steps = await this.steps.find({
+      where: { taskId: attempt.taskId },
+      relations: { media: { media: true } },
+      order: { position: 'ASC' },
+    });
+    const index = steps.findIndex((s) => s.id === attempt.currentStepId);
+    const previous = index > 0 ? steps[index - 1]! : null;
+    return {
+      attemptId: attempt.id,
+      taskId: attempt.taskId,
+      taskTitle: attempt.task?.title ?? '',
+      stepCount: steps.length,
+      step: index >= 0 ? toStepDto(steps[index]!) : null,
+      previousStep: previous && {
+        id: previous.id,
+        position: previous.position,
+        title: previous.title,
+        expectedResult: previous.expectedResult,
+      },
+    };
   }
 
   /** The first step (by position) whose latest submission is missing or rejected. */

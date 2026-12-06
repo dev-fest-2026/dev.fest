@@ -21,6 +21,8 @@ import { ApiError } from '@/lib/api';
 import { useDeleteTask, useTask, useTaskActions } from '@/lib/tasks';
 import { AuthGate } from '@/components/AuthGate';
 import { AddStepForm } from '../_components/AddStepForm';
+import { IssueList } from '../_components/IssueList';
+import { ManualPanel, manualUrl } from '../_components/ManualPanel';
 import { StepCard } from '../_components/StepCard';
 
 const backLink = (
@@ -118,6 +120,7 @@ function Editor({ task }: { task: TaskDetail }) {
     );
 
   const order = task.steps.map((s) => s.id);
+  const manualUrlAt = task.ingestion ? (page: number) => manualUrl(task, page) : undefined;
 
   return (
     <>
@@ -146,18 +149,21 @@ function Editor({ task }: { task: TaskDetail }) {
 
         <DetailsSection task={task} locked={locked} />
 
+        <ManualPanel task={task} locked={locked} />
+
         <Box component="section" aria-labelledby="steps-heading">
           <Typography id="steps-heading" variant="h6" component="h2" sx={{ mb: 2 }}>
             Steps ({task.steps.length})
           </Typography>
           <Stack spacing={2}>
+            {!locked && <IssueList issues={task.issues} />}
             {task.steps.length === 0 && (
-              <Typography color="text.secondary">No steps yet. Add the first step below.</Typography>
+              <Typography color="text.secondary">No steps yet. Generate them from a manual above, or add the first step below.</Typography>
             )}
             {task.steps.map((step) => (
-              <StepCard key={step.id} taskId={task.id} step={step} order={order} locked={locked} />
+              <StepCard key={step.id} taskId={task.id} step={step} order={order} locked={locked} manualUrlAt={manualUrlAt} />
             ))}
-            {!locked && <AddStepForm taskId={task.id} nextNumber={task.steps.length + 1} />}
+            {!locked && <AddStepForm taskId={task.id} nextNumber={task.steps.length + 1} manualUrlAt={manualUrlAt} />}
           </Stack>
         </Box>
       </Stack>

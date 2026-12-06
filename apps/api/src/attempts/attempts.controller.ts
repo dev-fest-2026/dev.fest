@@ -8,6 +8,7 @@ import {
   type ListAttemptsQuery,
   type PublicUser,
   type StartAttemptInput,
+  type StepContext,
   type SubmitStepInput,
 } from '@guidelens/shared';
 import { CurrentUser } from '@nestjs/authentication';
@@ -47,6 +48,12 @@ export class AttemptsController {
   @Get(':id')
   async get(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser): Promise<Attempt> {
     return toAttemptDto(await this.attempts.get(id, user));
+  }
+
+  /** The current step's guidance/verification context. The intern, or staff. */
+  @Get(':id/context')
+  async context(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser): Promise<StepContext> {
+    return this.attempts.context(id, user);
   }
 
   @Roles('intern')

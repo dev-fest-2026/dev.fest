@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CreateStepInput,
   CreateTaskInput,
+  GenerateWorkflowInput,
   TaskDetail,
   TaskStatus,
   TaskSummary,
@@ -25,7 +26,12 @@ export function useTaskList(status?: TaskStatus) {
 }
 
 export function useTask(id: string) {
-  return useQuery({ queryKey: taskKeys.detail(id), queryFn: () => api<TaskDetail>(`/tasks/${id}`) });
+  return useQuery({
+    queryKey: taskKeys.detail(id),
+    queryFn: () => api<TaskDetail>(`/tasks/${id}`),
+    // A manual is being processed (maybe from another tab or before a reload): watch for the result.
+    refetchInterval: (query) => (query.state.data?.ingestion?.status === 'processing' ? 5000 : false),
+  });
 }
 
 export function useCreateTask() {
@@ -70,6 +76,14 @@ export function useTaskActions(id: string) {
     attachMedia: useAction(({ stepId, mediaId }: { stepId: string; mediaId: string }) =>
       api<TaskDetail>(`${base}/steps/${stepId}/media`, { method: 'POST', json: { mediaId } }),
     ),
+    /** Manual → draft steps (Gemini). Waits for the result, up to a few minutes. */
+    generate: useMutation({
+      mutationFn: (input: GenerateWorkflowInput) =>
+        api<TaskDetail>(`${base}/generate`, { method: 'POST', json: input }),
+      onSuccess: done,
+      // A failed generation is saved on the task (status, source manual): reload it.
+      onError: () => void qc.invalidateQueries({ queryKey: taskKeys.detail(id) }),
+    }),
     detachMedia: useAction(({ stepId, mediaId }: { stepId: string; mediaId: string }) =>
       api<TaskDetail>(`${base}/steps/${stepId}/media/${mediaId}`, { method: 'DELETE' }),
     ),

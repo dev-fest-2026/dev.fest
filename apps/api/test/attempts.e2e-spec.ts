@@ -37,7 +37,7 @@ describe('Attempts and step proof (e2e)', () => {
       await http()
         .post(`/api/tasks/${id}/steps`)
         .set('Cookie', staffCookie)
-        .send({ title: `Step ${i}`, instruction: `Do thing ${i}` })
+        .send({ title: `Step ${i}`, instruction: `Do thing ${i}`, verificationCriteria: [{ type: 'outcome', condition: 'Step result is visible', mandatory: true }] })
         .expect(201);
     }
     const res = await http().post(`/api/tasks/${id}/publish`).set('Cookie', staffCookie).expect(200);

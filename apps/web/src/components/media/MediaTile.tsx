@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import ExpandMore from '@mui/icons-material/ExpandMore';
+import PictureAsPdfOutlined from '@mui/icons-material/PictureAsPdfOutlined';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardActions from '@mui/material/CardActions';
@@ -29,10 +31,11 @@ interface MediaTileProps {
 export function MediaTile({ asset, onRemove, removing = false }: MediaTileProps) {
   const [showChecks, setShowChecks] = useState(false);
   const src = apiUrl(asset.contentPath);
-  const name = asset.originalFilename ?? (asset.kind === 'image' ? 'Photo' : 'Video');
+  const name = asset.originalFilename ?? { image: 'Photo', video: 'Video', pdf: 'Manual' }[asset.kind];
   const facts = [
     asset.width && asset.height ? `${asset.width}×${asset.height}` : null,
     asset.durationSeconds ? formatDuration(asset.durationSeconds) : null,
+    asset.pageCount ? `${asset.pageCount} pages` : null,
     formatBytes(asset.sizeBytes),
   ]
     .filter(Boolean)
@@ -40,7 +43,18 @@ export function MediaTile({ asset, onRemove, removing = false }: MediaTileProps)
 
   return (
     <Card variant="outlined" sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      {asset.kind === 'image' ? (
+      {asset.kind === 'pdf' ? (
+        <Box
+          component="a"
+          href={src}
+          target="_blank"
+          rel="noopener"
+          aria-label={`Open ${name}`}
+          sx={{ aspectRatio: '4 / 3', display: 'grid', placeItems: 'center', bgcolor: 'action.hover', color: 'text.secondary' }}
+        >
+          <PictureAsPdfOutlined fontSize="large" aria-hidden />
+        </Box>
+      ) : asset.kind === 'image' ? (
         <CardMedia component="img" src={src} alt={name} loading="lazy" sx={{ aspectRatio: '4 / 3', objectFit: 'cover' }} />
       ) : (
         <CardMedia
