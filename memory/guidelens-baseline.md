@@ -1,6 +1,6 @@
 ---
 name: guidelens-baseline
-description: "Teammate's baseline scaffold (2026-12-06) — a reference/test starter, not the final base; what to reuse, what is temporary, what still must be built"
+description: "Teammate's baseline scaffold (2026-12-06) — THE project base we build on; what to keep, what to replace, what still must be built"
 metadata:
   node_type: memory
   type: project
@@ -8,11 +8,11 @@ metadata:
   modified: 2026-12-06T07:40:22.616Z
 ---
 
-Teammate (Haritha) pushed a starter scaffold to the repo on 2026-12-06 (commits "update - 1..3"). It is a **baseline to test and see things, NOT the final product and NOT the base to keep building blindly**. Use it as a **reference**: take the parts that fit the final product, replace or rewrite the rest. Also consult a reference folder when the team adds one.
+Teammate (Haritha) pushed a starter scaffold to the repo on 2026-12-06 (commits "update - 1..3"). It is **the base of the project — we build on it** by changing, replacing and adding parts until it becomes the final product. Also consult a reference folder when the team adds one.
 
-**Why:** it was built fast for testing; it misses most AI features and uses temporary infrastructure. **How to apply:** when building a feature, check the baseline for reusable code first, but follow [[guidelens-stack]] and [[guidelens-critical-parts]] when they differ.
+**Why:** it gives a working start (auth, editor, camera, uploads), but it was built fast: most AI features are missing and some infrastructure is temporary. **How to apply:** extend the existing code rather than starting over; when it differs from [[guidelens-stack]] or [[guidelens-critical-parts]], change it toward those.
 
-**Reuse (fits the final product):**
+**Keep (fits the final product):**
 - Turborepo + pnpm monorepo: `apps/web` (Next.js), `apps/api` (NestJS), `packages/shared` (Zod).
 - Task → steps → reference media model; Draft → Published → Archived (= expert approval before publish).
 - Attempts + step submissions (= sessions + verifications); resuming an in-progress attempt.
