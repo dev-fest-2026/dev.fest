@@ -124,6 +124,7 @@ export class TasksService {
         version: (last ?? 0) + 1,
         title: task.title,
         description: task.description,
+        sourceMediaId: task.sourceMediaId,
         steps: steps.map(toSnapshotStep),
         publishedById: user.id,
         publishedAt,

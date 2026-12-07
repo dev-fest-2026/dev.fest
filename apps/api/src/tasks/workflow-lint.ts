@@ -55,7 +55,8 @@ export function lintWorkflow(steps: LintStep[], ctx: LintContext): WorkflowIssue
     if (ctx.sourcePageCount !== null) {
       if (step.referencePage === null) warning(n, `Step ${n} has no manual page reference`);
       else if (step.referencePage > ctx.sourcePageCount) {
-        warning(n, `Step ${n} cites page ${step.referencePage}, but the manual has ${ctx.sourcePageCount} pages`);
+        // A page that doesn't exist can't be shown or used as evidence (guide test T5).
+        blocking(n, `Step ${n} cites page ${step.referencePage}, but the manual has ${ctx.sourcePageCount} pages`);
       }
     }
   }

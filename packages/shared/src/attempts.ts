@@ -64,5 +64,15 @@ export const stepContextSchema = z.object({
   previousStep: z
     .object({ id: z.uuid(), position: z.number().int(), title: z.string(), expectedResult: z.string().nullable() })
     .nullable(),
+  /**
+   * The current step's manual checks with ids (m1, m2… by position). Stable because the version
+   * never changes: the verifier records the person's confirmation per id.
+   */
+  manualChecks: z.array(z.object({ id: z.string().regex(/^m\d+$/), text: z.string() })),
+  /**
+   * The manual page the current step comes from. The API can load it as a one-page PDF
+   * (MediaService.pagePdf) to show the model the real source. null without a manual or page.
+   */
+  sourcePage: z.object({ mediaId: z.uuid(), page: z.number().int().min(1) }).nullable(),
 });
 export type StepContext = z.infer<typeof stepContextSchema>;

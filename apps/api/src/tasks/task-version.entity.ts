@@ -1,5 +1,6 @@
 import type { TaskStep as TaskStepDto } from '@guidelens/shared';
 import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique, type Relation } from 'typeorm';
+import { MediaAsset } from '../media/media-asset.entity.js';
 import { User } from '../users/user.entity.js';
 import { Task } from './task.entity.js';
 
@@ -32,6 +33,14 @@ export class TaskVersion {
 
   @Column({ type: 'text', default: '' })
   description: string;
+
+  /** The manual the steps came from, as it was when published (steps' referencePage points into it). */
+  @Column({ name: 'source_media_id', type: 'uuid', nullable: true })
+  sourceMediaId: string | null;
+
+  @ManyToOne(() => MediaAsset, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'source_media_id' })
+  sourceMedia?: Relation<MediaAsset> | null;
 
   /** In order of position. */
   @Column({ type: 'jsonb' })

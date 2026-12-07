@@ -80,6 +80,7 @@ function Editor({ task }: { task: TaskDetail }) {
   const actions = useTaskActions(task.id);
   const deleteTask = useDeleteTask();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmPublish, setConfirmPublish] = useState(false);
   const locked = task.status !== 'draft';
 
   // A publish refusal lists what was missing; once steps change it may no longer hold.
@@ -100,7 +101,7 @@ function Editor({ task }: { task: TaskDetail }) {
         <Button variant="outlined" color="error" onClick={() => setConfirmDelete(true)} disabled={busy}>
           Delete
         </Button>
-        <Button variant="contained" onClick={() => actions.publish.mutate(undefined)} disabled={busy}>
+        <Button variant="contained" onClick={() => setConfirmPublish(true)} disabled={busy}>
           Publish
         </Button>
       </>
@@ -184,6 +185,19 @@ function Editor({ task }: { task: TaskDetail }) {
             {deleteTask.error.message}
           </Alert>
         )}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmPublish}
+        title="Publish this task?"
+        confirmLabel="I checked it, publish"
+        destructive={false}
+        pending={actions.publish.isPending}
+        onClose={() => setConfirmPublish(false)}
+        onConfirm={() => actions.publish.mutate(undefined, { onSettled: () => setConfirmPublish(false) })}
+      >
+        Interns will follow these steps and be checked against these criteria. Confirm that you compared every step,
+        quantity and warning with the manual, and resolved the warnings above.
       </ConfirmDialog>
     </>
   );

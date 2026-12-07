@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import {
   attachMediaSchema,
+  publishTaskSchema,
   createStepSchema,
   createTaskSchema,
   listTasksQuerySchema,
@@ -22,6 +23,7 @@ import {
   updateStepSchema,
   updateTaskSchema,
   type AttachMediaInput,
+  type PublishTaskInput,
   type CreateStepInput,
   type CreateTaskInput,
   type ListTasksQuery,
@@ -93,7 +95,12 @@ export class TasksController {
   @Roles('admin', 'instructor')
   @Post(':id/publish')
   @HttpCode(HttpStatus.OK)
-  async publish(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser) {
+  async publish(
+    @Param('id', uuid) id: string,
+    // Validated only: a request without the confirmation is a 400.
+    @Body({ schema: publishTaskSchema }) _body: PublishTaskInput,
+    @CurrentUser() user: PublicUser,
+  ) {
     return this.detail(user, await this.tasks.publish(id, user));
   }
 

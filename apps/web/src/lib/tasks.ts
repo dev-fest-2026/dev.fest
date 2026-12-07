@@ -4,6 +4,7 @@ import type {
   CreateStepInput,
   CreateTaskInput,
   GenerateWorkflowInput,
+  PublishTaskInput,
   TaskDetail,
   TaskStatus,
   TaskSummary,
@@ -62,7 +63,9 @@ export function useTaskActions(id: string) {
 
   return {
     update: useAction((input: UpdateTaskInput) => api<TaskDetail>(base, { method: 'PATCH', json: input })),
-    publish: useAction(() => api<TaskDetail>(`${base}/publish`, { method: 'POST' })),
+    publish: useAction(() =>
+      api<TaskDetail>(`${base}/publish`, { method: 'POST', json: { reviewConfirmed: true } satisfies PublishTaskInput }),
+    ),
     toDraft: useAction(() => api<TaskDetail>(`${base}/draft`, { method: 'POST' })),
     archive: useAction(() => api<TaskDetail>(`${base}/archive`, { method: 'POST' })),
     addStep: useAction((input: CreateStepInput) => api<TaskDetail>(`${base}/steps`, { method: 'POST', json: input })),

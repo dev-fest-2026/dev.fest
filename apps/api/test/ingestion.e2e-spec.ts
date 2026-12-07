@@ -8,7 +8,9 @@ import {
   GeminiService,
   type StructuredRequest,
 } from '../src/gemini/gemini.service.js';
+import { PDFDocument } from 'pdf-lib';
 import { INGEST_PROMPT_VERSION } from '../src/ingestion/prompts.js';
+import { MediaService } from '../src/media/media.service.js';
 import { createTestApp, ensureUsers, login } from './support/app.js';
 import { makePdf } from './support/pdf.js';
 import { makePng } from './support/png.js';
@@ -236,7 +238,7 @@ describe('Knowledge ingestion (e2e)', () => {
     // the author removes step 2's criteria → publish is refused
     const stepTwo = detail.steps[1]!;
     await http().patch(`${base}/steps/${stepTwo.id}`).set('Cookie', staffCookie).send({ verificationCriteria: [] }).expect(200);
-    const refused = await http().post(`${base}/publish`).set('Cookie', staffCookie).expect(422);
+    const refused = await http().post(`${base}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: true }).expect(422);
     expect((refused.body as PublishProblems).problems).toEqual([
       'Step 2 needs at least one mandatory verification criterion',
     ]);
@@ -246,7 +248,7 @@ describe('Knowledge ingestion (e2e)', () => {
       .send({ verificationCriteria: [{ type: 'position', condition: 'Panel B is in the left slot', mandatory: true }] })
       .expect(200);
     expect((edited.body as TaskDetail).steps[1]!.verificationCriteria[0]!.id).toBe('c1');
-    await http().post(`${base}/publish`).set('Cookie', staffCookie).expect(200);
+    await http().post(`${base}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: true }).expect(200);
 
     // published → no regeneration; interns don't see authoring data
     await generate(task.id, { mediaId: manual.id, replaceSteps: true }).expect(409);
@@ -261,5 +263,25 @@ describe('Knowledge ingestion (e2e)', () => {
     expect(ctx).toMatchObject({ taskId: task.id, taskTitle: 'Context task', stepCount: 2, previousStep: null });
     expect(ctx.step).toMatchObject({ position: 1, title: 'Lay out the parts' });
     expect(ctx.step!.verificationCriteria).toHaveLength(1);
+    expect(ctx).toMatchObject({ taskVersion: 1, manualChecks: [], sourcePage: { mediaId: manual.id, page: 1 } });
+
+    // the real source page is available to the server as a one-page PDF
+    const page = await PDFDocument.load(await app.get(MediaService).pagePdf(manual.id, 1));
+    expect(page.getPageCount()).toBe(1);
+
+    // after proof for step 1, step 2's manual checks come with ids for the verifier
+    const proof = (await uploadAs(internCookie, makePng(640, 480), 'proof.png').expect(201)).body as MediaAsset;
+    await http().post(`/api/attempts/${attempt.body.id}/steps/${ctx.step!.id}/submission`).set('Cookie', internCookie)
+      .send({ mediaId: proof.id }).expect(201);
+    const next = (await http().get(`/api/attempts/${attempt.body.id}/context`).set('Cookie', internCookie).expect(200))
+      .body as StepContext;
+    expect(next).toMatchObject({
+      step: { position: 2 },
+      manualChecks: [{ id: 'm1', text: 'Panel B does not wobble' }],
+      sourcePage: { mediaId: manual.id, page: 2 },
+    });
+
+    // the manual of a published version can't be deleted
+    await http().delete(`/api/media/${manual.id}`).set('Cookie', staffCookie).expect(409);
   });
 });

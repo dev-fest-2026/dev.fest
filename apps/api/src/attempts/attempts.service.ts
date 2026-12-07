@@ -122,6 +122,7 @@ export class AttemptsService {
     const version = attempt.taskVersion!;
     const steps = await this.pinnedSteps(version);
     const index = steps.findIndex((s) => s.id === attempt.currentStepId);
+    const step = index >= 0 ? steps[index]! : null;
     const previous = index > 0 ? steps[index - 1]! : null;
     return {
       attemptId: attempt.id,
@@ -129,13 +130,16 @@ export class AttemptsService {
       taskTitle: version.title,
       taskVersion: version.version,
       stepCount: steps.length,
-      step: index >= 0 ? steps[index]! : null,
+      step,
       previousStep: previous && {
         id: previous.id,
         position: previous.position,
         title: previous.title,
         expectedResult: previous.expectedResult,
       },
+      manualChecks: (step?.manualChecks ?? []).map((text, i) => ({ id: `m${i + 1}`, text })),
+      sourcePage:
+        version.sourceMediaId && step?.referencePage ? { mediaId: version.sourceMediaId, page: step.referencePage } : null,
     };
   }
 

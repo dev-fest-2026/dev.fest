@@ -149,7 +149,7 @@ export class IngestionService {
     task: Task,
     source: MediaAsset,
   ): Promise<NormalisedWorkflow & { model: string; fallback: boolean }> {
-    const pdf = await this.readBytes(source);
+    const pdf = await this.mediaService.readBytes(source);
     const { data, model, fallback } = await this.gemini.generateStructured({
       job: 'ingest',
       systemInstruction: INGEST_SYSTEM_INSTRUCTION,
@@ -218,13 +218,6 @@ export class IngestionService {
       { id: taskId },
       { ingestion: { ...task.ingestion, ...patch, finishedAt: new Date().toISOString() } },
     );
-  }
-
-  private async readBytes(asset: MediaAsset): Promise<Buffer> {
-    const { body } = await this.mediaService.mediaDisk.get(asset.storageKey);
-    const chunks: Buffer[] = [];
-    for await (const chunk of body) chunks.push(chunk as Buffer);
-    return Buffer.concat(chunks);
   }
 
   /** A crashed request leaves `processing` forever; after the stale window, report it as failed. */

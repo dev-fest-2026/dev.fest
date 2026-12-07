@@ -40,7 +40,7 @@ describe('Attempts and step proof (e2e)', () => {
         .send({ title: `Step ${i}`, instruction: `Do thing ${i}`, verificationCriteria: [{ type: 'outcome', condition: 'Step result is visible', mandatory: true }] })
         .expect(201);
     }
-    const res = await http().post(`/api/tasks/${id}/publish`).set('Cookie', staffCookie).expect(200);
+    const res = await http().post(`/api/tasks/${id}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: true }).expect(200);
     return res.body as TaskDetail;
   }
 
@@ -158,7 +158,7 @@ describe('Attempts and step proof (e2e)', () => {
     await http().post('/api/attempts').set('Cookie', otherCookie).send({ taskId: task.id }).expect(404);
 
     // republish → version 2 for new attempts; the old attempt stays on version 1
-    await http().post(`${taskBase}/publish`).set('Cookie', staffCookie).expect(200);
+    await http().post(`${taskBase}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: true }).expect(200);
     const fresh = (await http().post('/api/attempts').set('Cookie', otherCookie).send({ taskId: task.id }).expect(201))
       .body as Attempt;
     expect(fresh).toMatchObject({ taskVersion: 2, currentStepId: s2!.id });
@@ -181,7 +181,7 @@ describe('Attempts and step proof (e2e)', () => {
     const step = withStep.steps[0]!;
     const reference = await upload(staffCookie);
     await http().post(`${taskBase}/steps/${step.id}/media`).set('Cookie', staffCookie).send({ mediaId: reference.id }).expect(201);
-    await http().post(`${taskBase}/publish`).set('Cookie', staffCookie).expect(200);
+    await http().post(`${taskBase}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: true }).expect(200);
 
     const attempt = (await http().post('/api/attempts').set('Cookie', internCookie).send({ taskId: created.id }).expect(201))
       .body as Attempt;

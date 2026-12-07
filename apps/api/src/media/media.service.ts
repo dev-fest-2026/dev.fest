@@ -22,6 +22,7 @@ import { Task } from '../tasks/task.entity.js';
 import { TaskVersion } from '../tasks/task-version.entity.js';
 import { MediaAsset } from './media-asset.entity.js';
 import { evaluateMedia } from './media-checks.js';
+import { extractPdfPage } from './pdf-page.js';
 import { MediaProbeService } from './media-probe.service.js';
 
 export const isStaff = (user: PublicUser) => (STAFF_ROLES as readonly string[]).includes(user.role);
@@ -122,6 +123,27 @@ export class MediaService {
     return asset;
   }
 
+  /** The whole file. For small files only (PDF manuals are capped at 10 MB). */
+  async readBytes(asset: MediaAsset): Promise<Buffer> {
+    const { body } = await this.disk.get(asset.storageKey);
+    const chunks: Buffer[] = [];
+    for await (const chunk of body) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks);
+  }
+
+  /**
+   * One page of a PDF manual as a one-page PDF, for the server to show Gemini the real source
+   * page (StepContext.sourcePage). Server-side only: callers check access first.
+   */
+  async pagePdf(mediaId: string, page: number): Promise<Buffer> {
+    const asset = await this.assets.findOneBy({ id: mediaId });
+    if (!asset || asset.kind !== 'pdf') throw new NotFoundException('Manual not found');
+    if (asset.pageCount !== null && page > asset.pageCount) {
+      throw new NotFoundException(`The manual has ${asset.pageCount} pages`);
+    }
+    return extractPdfPage(await this.readBytes(asset), page);
+  }
+
   /**
    * Deletes an unused file. Owner or staff; refused while a step, a published version, a
    * submission or a task (as its manual) uses it.
@@ -133,7 +155,10 @@ export class MediaService {
     }
     const [onStep, onVersion, onSubmission, asSource] = await Promise.all([
       this.stepMedia.existsBy({ mediaId: id }),
-      this.versions.createQueryBuilder('v').where('v.steps @> CAST(:needle AS jsonb)', { needle: inSnapshot(id) }).getExists(),
+      this.versions
+        .createQueryBuilder('v')
+        .where('v.steps @> CAST(:needle AS jsonb) OR v.source_media_id = :id', { needle: inSnapshot(id), id })
+        .getExists(),
       this.submissions.existsBy({ mediaId: id }),
       this.tasks.existsBy({ sourceMediaId: id }),
     ]);

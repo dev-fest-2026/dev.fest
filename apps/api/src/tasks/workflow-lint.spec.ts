@@ -54,16 +54,20 @@ describe('lintWorkflow', () => {
 
   it('warns (without blocking) about missing results, page references and model unknowns', () => {
     const issues = lintWorkflow(
-      [step(1, { expectedResult: null, referencePage: null }), step(2, { referencePage: 9 })],
+      [step(1, { expectedResult: null, referencePage: null }), step(2, { referencePage: 4 })],
       { sourcePageCount: 4, unknowns: ['Screw length not given'] },
     );
     expect(blockingMessages(issues)).toEqual([]);
     expect(issues.map((i) => i.message)).toEqual([
       'Step 1 has no expected result',
       'Step 1 has no manual page reference',
-      'Step 2 cites page 9, but the manual has 4 pages',
       'Unclear in the manual: Screw length not given',
     ]);
+  });
+
+  it('blocks a page reference outside the manual', () => {
+    const issues = lintWorkflow([step(1, { referencePage: 9 })], { sourcePageCount: 4 });
+    expect(blockingMessages(issues)).toEqual(['Step 1 cites page 9, but the manual has 4 pages']);
   });
 
   it('asks for expert review when a fallback model drafted the steps', () => {

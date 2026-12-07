@@ -71,6 +71,15 @@ export const taskDetailSchema = taskSummarySchema.extend({
 });
 export type TaskDetail = z.infer<typeof taskDetailSchema>;
 
+/**
+ * Publishing needs the author's explicit review: AI-drafted steps are never published
+ * unreviewed (workflow generation guide W6).
+ */
+export const publishTaskSchema = z.object({
+  reviewConfirmed: z.literal(true, { message: 'Confirm that you checked every step against the manual' }),
+});
+export type PublishTaskInput = z.infer<typeof publishTaskSchema>;
+
 /** Body of a 422 when a task can't be published yet. */
 export const publishProblemsSchema = z.object({
   statusCode: z.literal(422),
