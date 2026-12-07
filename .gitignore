@@ -30,3 +30,4 @@ apps/api/vision-results*.json
 
 # MediaPipe experiment assets (apps/web/scripts/mediapipe-assets.mjs): wasm + model, never committed
 apps/web/public/mediapipe/
+apps/web/public/replay/

@@ -1,0 +1,159 @@
+# Experiment: MediaPipe hand signals for the live heartbeat
+
+Branch `claude/perception-signals-cbde5b` only. **Not merged into `development`.** Off by default.
+
+## Question
+
+Can general hand signals from MediaPipe Hand Landmarker (hand present, hands still, hands withdrawn,
+hand covering the view) pick better moments for the heartbeat's looks than the pixel signals in
+[change.ts](../../apps/web/src/components/live/change.ts)? "Better" means fewer looks, or an earlier
+"Looks done", with no extra false corrections, at an acceptable cost.
+
+**Merge criteria:** at least 25% fewer looks **or** "Looks done" at least 1 s sooner, **and** no
+extra false corrections, **and** under 15 ms per frame on a laptop, **and** under 3 s init, **and**
+off by default.
+
+## What was built
+
+| File | Role |
+|---|---|
+| `apps/web/src/components/live/signals.ts` | Pure `HandTracker`: landmarks → `{ moving, covering }` cue. Flag `NEXT_PUBLIC_PERCEPTION_SIGNALS` = `pixel` (default) or `hands` |
+| `apps/web/src/components/live/handLandmarker.ts` | Lazy MediaPipe loader (VIDEO mode, 2 hands, GPU with CPU fallback), timing stats |
+| `schedule.ts` | One optional input `hands?: HandCue`. Without it (pixel mode), behaviour is unchanged |
+| `heartbeat.ts` | Optional dep `hands(now)`, read every sample |
+| `LiveGuide.tsx` | Starts the hand source only when the flag is `hands` |
+| `replay.ts`, `ReplayHarness.tsx`, `app/dev/replay` | Replay harness (development only) |
+| `apps/web/scripts/mediapipe-assets.mjs` | `pnpm --filter web mediapipe:assets`: copies wasm from node_modules and downloads the model once into `public/mediapipe/` (git-ignored). No CDN at runtime |
+
+**How the cue is used.** While a hand was seen in the last 10 s, the hand cue replaces the pixel
+stillness test:
+
+- The hands count as settled after 600 ms without landmark movement. The pixel wait is 1.5 s.
+- When the hands leave the view, the moment settles after 400 ms.
+- Moving hands hold back CHANGE and PERIODIC looks, even when few pixels change. A small finger or
+  hand movement is under the pixel motion level (mean grey change 8), so today a CHANGE look can be
+  sent while the hand is still moving.
+- An optional "hand covers more than X% of the view" check skips every look except CONFIRM. It is
+  **off by default**, because in GL-TEST-01 the hand *is* the work.
+
+The triggers, the shared gate, the request budget, verification, voice and prompts are all
+unchanged. No API or contract change. No finger-specific logic.
+
+Settings: `NEXT_PUBLIC_HANDS_MOTION` (0.04 of hand size per sample), `NEXT_PUBLIC_HANDS_STILL_MS`
+(600), `NEXT_PUBLIC_HANDS_COVER_SHARE` (0 = off).
+
+**Tests:** `apps/web` `npx vitest run`: 44 pass (the 30 existing, plus 10 for signals and the hand
+cue in `nextLook`, 1 heartbeat wiring test and 3 for replay scoring). Lint and `tsc --noEmit` are
+clean.
+
+## Replay harness (no Gemini requests)
+
+`http://localhost:3001/dev/replay` (development only). It steps a local clip through the real
+`Heartbeat`, one sample per 400 ms of clip time, on a simulated clock. It runs the clip once per
+source: `pixel`, then `hands`. Gemini is mocked identically for both: a fixed answer time (default
+3 s) and `change` set when a marked action ended since the previous look. Frames are judged by the
+same dark/blur check as live.
+
+Mark each action by holding Space while the clip plays, or type ranges such as `2-3.5, 6-7.2`.
+Clips stay on the machine. Choose a file, or put it in `apps/web/public/replay/` (git-ignored) and
+open `?clip=/replay/name.mp4`. A `name.marks.json` next to the clip is loaded too. `?delegate=CPU`
+forces the CPU path.
+
+Reported metrics:
+
+- looks, and looks per action
+- useful looks: the first look after an action ends and before the next one starts
+- wasted looks
+- mid-action looks: frames taken during an action, a proxy for false or unclear corrections
+- the share of actions followed by a look
+- delay from action end to look, as mean and median: the proxy for "Looks done"
+- skipped frames
+- ms per heartbeat sample
+- hand detection timings: init, first frame, mean and max
+- download bytes
+
+The full report is in the console (`[replay] {...}`) and in `window.__replay`.
+
+## Results so far
+
+### Download size (measured, cold load from `next dev`)
+
+| File | Transferred | Decoded |
+|---|---|---|
+| `vision_wasm_internal.wasm` | 4.28 MB (gzip) | 14.94 MB |
+| `hand_landmarker.task` | 7.82 MB | 7.82 MB |
+| `vision_wasm_internal.js` | 0.08 MB | 0.34 MB |
+| tasks-vision JS chunk | 0.05 MB | 0.26 MB |
+| **Total, `hands` mode only** | **12.2 MB** | **23.3 MB** |
+
+In `pixel` mode nothing of this is loaded. The JS chunk is a dynamic import, fetched only when the
+detector starts.
+
+### Smoke run: synthetic clip, no hands (pipeline check only)
+
+This was a 16 s canvas clip: a block slides in at 3–5 s, a part appears at 10–11 s.
+
+| | pixel | hands |
+|---|---|---|
+| Looks | 2 (both useful, CHANGE) | 2 (the same frames) |
+| Mid-action looks | 0 | 0 |
+| Actions covered | 2/2 | 2/2 |
+| Delay from action end | 1.4 s | 1.4 s |
+
+These are identical, as designed: with no hand in view the cue is absent and the pixel rules decide.
+This confirms that `hands` mode does not change behaviour on scenes without hands.
+
+**Timing from this run is not usable.** The browser pane ran as a hidden background page. Its pixel
+heartbeat sample itself took 55–61 ms, where a few ms is normal. That is roughly 10–20× slowdown.
+For the record, the hidden-pane hand detection:
+
+| Path | Init | First frame | Later frames |
+|---|---|---|---|
+| GPU | 7.8–9.8 s (cold, served by `next dev`) | 34–54 s (warm-up) | about 67 ms |
+| CPU | 13.4 s | 0.8 s | 323 ms mean |
+
+None of these can be compared with the <15 ms / <3 s criteria.
+
+### Pending: needs a real clip and a visible browser
+
+1. **Record clips.** Record one or two short clips (30–60 s) of the finger test, plus ideally one
+   small assembly task, with the laptop camera. Keep them local: `apps/web/public/replay/` is
+   git-ignored.
+2. **Replay them.** Run `pnpm --filter web mediapipe:assets` once, then the web app on :3001. Open
+   `http://localhost:3001/dev/replay?clip=/replay/<name>` in Chrome, with the window in view. Mark
+   the actions with Space and click **Run both**. Repeat with `&delegate=CPU`.
+3. **Fill in this table** from the `[replay]` console line:
+
+| Metric | pixel | hands | Criterion |
+|---|---|---|---|
+| Looks / action | – | – | −25% |
+| Wasted looks | – | – | |
+| Mid-action looks (false-correction proxy) | – | – | no increase |
+| Actions covered | – | – | no decrease |
+| Delay from action end to look | – | – | −1 s |
+| Hand detection ms/frame (GPU / CPU) | n/a | – | < 15 ms |
+| Init (warm cache) | 0 | – | < 3 s |
+
+A live A/B with real Gemini (20 requests per day per model on the free tier) only with the user's
+go-ahead.
+
+## Recommendation (for now): do not merge
+
+- **No measured benefit yet.** The only data is a hand-free smoke run, where both modes are equal
+  by design.
+- **Cost is high for a demo two days out.** 12 MB to transfer (23 MB decoded). A cold init took
+  8–13 s here; it may be lower in a visible, warm-cached browser, but that is unproven. There is
+  also a one-off GPU warm-up of tens of seconds in this environment.
+- **Risks found while building:**
+  - While a hand is tracked, other movement in the view (a part sliding, the camera shaking) no
+    longer holds a look back.
+  - A detection that drops out for one frame counts as movement.
+  - Detection runs on the main thread.
+
+Expected upside, to be confirmed by the replay: fewer mid-action CHANGE looks, because small hand
+movements are seen as movement. Also an earlier settle (0.6 s instead of 1.5 s), which can bring a
+look up to about 0.9 s sooner when the minimum gap is not what holds it back. Both matter most in
+GL-TEST-01.
+
+Merge only if the replay on real clips meets the criteria above. Even then, keep `pixel` as the
+default. OpenCV.js remains out of scope.

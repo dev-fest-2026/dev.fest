@@ -10,12 +10,12 @@ export const MEDIAPIPE_BASE = '/mediapipe';
 export interface HandDetector {
   /** Landmarks of the hands in this video frame; `at` must grow (ms). */
   detect: (video: HTMLVideoElement, at: number) => Hands;
-  /** Init time (ms), and the detection time of every frame so far. */
-  stats: () => { initMs: number; frames: number; meanMs: number; maxMs: number; delegate: 'GPU' | 'CPU' };
+  /** Init time, first (warm-up) frame, then mean/max of the frames after it (ms). */
+  stats: () => { initMs: number; firstMs: number; frames: number; meanMs: number; maxMs: number; delegate: 'GPU' | 'CPU' };
   close: () => void;
 }
 
-export async function loadHandDetector(): Promise<HandDetector> {
+export async function loadHandDetector(prefer: 'GPU' | 'CPU' = 'GPU'): Promise<HandDetector> {
   const started = performance.now();
   const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
   const fileset = await FilesetResolver.forVisionTasks(`${MEDIAPIPE_BASE}/wasm`);
@@ -25,13 +25,13 @@ export async function loadHandDetector(): Promise<HandDetector> {
       runningMode: 'VIDEO',
       numHands: 2,
     });
-  let delegate: 'GPU' | 'CPU' = 'GPU';
-  const landmarker = await create('GPU').catch(() => {
+  let delegate = prefer;
+  const landmarker = await create(prefer).catch(() => {
     delegate = 'CPU'; // no WebGL2
     return create('CPU');
   });
   const initMs = performance.now() - started;
-  let frames = 0, total = 0, max = 0, last = -1;
+  let frames = 0, total = 0, max = 0, first = 0, last = -1;
   return {
     detect(video, at) {
       const ts = Math.max(Math.round(at), last + 1); // MediaPipe wants strictly increasing timestamps
@@ -39,12 +39,14 @@ export async function loadHandDetector(): Promise<HandDetector> {
       const t0 = performance.now();
       const result = landmarker.detectForVideo(video, ts);
       const ms = performance.now() - t0;
-      frames++;
-      total += ms;
-      max = Math.max(max, ms);
+      if (frames++ === 0) first = ms;
+      else {
+        total += ms;
+        max = Math.max(max, ms);
+      }
       return result.landmarks.map((hand) => hand.map(({ x, y }) => ({ x, y })));
     },
-    stats: () => ({ initMs, frames, meanMs: frames ? total / frames : 0, maxMs: max, delegate }),
+    stats: () => ({ initMs, firstMs: first, frames, meanMs: frames > 1 ? total / (frames - 1) : 0, maxMs: max, delegate }),
     close: () => landmarker.close(),
   };
 }

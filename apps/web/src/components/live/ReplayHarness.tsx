@@ -1,0 +1,243 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import type { ObservationResult } from '@guidelens/shared';
+import { measureQuality } from '../camera/quality';
+import { loadHandDetector, type HandDetector } from './handLandmarker';
+import { Heartbeat, SAMPLE_MS } from './heartbeat';
+import { sample } from './LiveGuide';
+import { parseActions, scoreReplay, type Action, type ReplayLook, type ReplayScore } from './replay';
+import { lookSettingsFromEnv } from './schedule';
+import { handSettingsFromEnv, HandTracker, type SignalSource } from './signals';
+
+/**
+ * EXPERIMENT (dev only): replays a local clip through the real Heartbeat with each signal source,
+ * Gemini mocked, on a simulated clock (one sample per 400 ms of clip time). Clips stay on this machine:
+ * pick a file, or put it in public/replay/ (git-ignored) and open /dev/replay?clip=/replay/name.mp4.
+ * Mark each action by holding Space while the clip plays (or type "2-3.5, 6-7.2").
+ */
+interface Run {
+  source: SignalSource;
+  score: ReplayScore;
+  looks: ReplayLook[];
+  skipped: number;
+  /** Mean and max time of one heartbeat sample (thumbnail, change detection, hands if on). */
+  tickMs: { mean: number; max: number };
+  hands?: ReturnType<HandDetector['stats']>;
+}
+
+/** Lets pending promise callbacks run; a MessageChannel task is not throttled in a hidden tab. */
+const flush = () =>
+  new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
+const seek = (video: HTMLVideoElement, t: number) =>
+  new Promise<void>((resolve) => {
+    video.addEventListener('seeked', () => resolve(), { once: true });
+    video.currentTime = t;
+  });
+
+/** Recorded WebM often reports no duration until it is seeked to the end. */
+async function duration(video: HTMLVideoElement): Promise<number> {
+  if (video.readyState < 1) await new Promise((r) => video.addEventListener('loadedmetadata', r, { once: true }));
+  if (!Number.isFinite(video.duration)) await seek(video, 1e6);
+  return video.duration;
+}
+
+async function replay(
+  video: HTMLVideoElement,
+  source: SignalSource,
+  actions: Action[],
+  latencyMs: number,
+  detector: HandDetector | null,
+): Promise<Run> {
+  const canvas = document.createElement('canvas');
+  const tracker = new HandTracker(handSettingsFromEnv());
+  const looks: ReplayLook[] = [];
+  const open: { due: number; answer: () => void }[] = [];
+  let now = 0;
+  let skipped = 0;
+  let lastAnsweredAt = -Infinity;
+  const hb = new Heartbeat('replay', lookSettingsFromEnv(), {
+    now: () => now,
+    sample: () => sample(video, canvas),
+    capture: async () => {
+      const q = measureQuality(video, video.videoWidth, video.videoHeight);
+      return q.tooDark ? { skipped: 'dark' } : q.blurry ? { skipped: 'blurry' } : { frame: 'replay' };
+    },
+    // Mocked Gemini, the same for both sources: reports an action when one ended since its last look.
+    observe: (req) =>
+      new Promise<ObservationResult>((resolve) => {
+        const at = now / 1000;
+        looks.push({ at, trigger: req.trigger, moving: req.moving });
+        const sawAction = actions.some((a) => a.end > lastAnsweredAt && a.end <= at);
+        lastAnsweredAt = at;
+        open.push({
+          due: now + latencyMs,
+          answer: () =>
+            resolve({
+              stepId: 'replay',
+              phase: 'IN_PROGRESS',
+              message: null,
+              highlights: [],
+              mistake: null,
+              observedState: 'replay',
+              change: sawAction ? 'action' : null,
+              memory: { stepId: 'replay', observations: looks.length, lastState: 'replay', lastCriteria: {}, streak: null },
+            }),
+        });
+      }),
+    onBusy: () => {},
+    onResult: () => {},
+    onSkipped: () => skipped++,
+    onError: () => {},
+    onScene: () => {},
+    hands: detector ? (at) => tracker.update(detector.detect(video, at), at) : undefined,
+  });
+  const end = await duration(video);
+
+  let total = 0, max = 0, ticks = 0;
+  for (now = 0; now <= end * 1000; now += SAMPLE_MS) {
+    await seek(video, now / 1000);
+    for (const o of open.filter((x) => x.due <= now)) {
+      open.splice(open.indexOf(o), 1);
+      o.answer();
+    }
+    await flush();
+    const t0 = performance.now();
+    hb.tick();
+    const ms = performance.now() - t0;
+    total += ms;
+    max = Math.max(max, ms);
+    ticks++;
+    await flush();
+  }
+  hb.stop();
+  const hands = detector?.stats();
+  return { source, score: scoreReplay(looks, actions, end), looks, skipped, tickMs: { mean: total / ticks, max }, hands };
+}
+
+function mediapipeBytes() {
+  const entries = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+  const mine = entries.filter((e) => e.name.includes('/mediapipe/') || e.name.includes('tasks-vision'));
+  return {
+    files: mine.map((e) => ({ name: e.name.split('/').pop(), transfer: e.transferSize, decoded: e.decodedBodySize })),
+    transfer: mine.reduce((s, e) => s + e.transferSize, 0),
+    decoded: mine.reduce((s, e) => s + e.decodedBodySize, 0),
+  };
+}
+
+export function ReplayHarness({ clip, delegate }: { clip: string | null; delegate: 'GPU' | 'CPU' }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [src, setSrc] = useState<string | null>(clip);
+  const [name, setName] = useState(clip ?? '');
+  const [marks, setMarks] = useState('');
+  const [latency, setLatency] = useState('3000');
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const markStart = useRef<number | null>(null);
+
+  // ?clip=/replay/x.mp4, with marks from /replay/x.marks.json if that exists.
+  useEffect(() => {
+    if (!clip) return;
+    fetch(clip.replace(/\.[^.]+$/, '.marks.json'))
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((t) => t && setMarks(t.trim()))
+      .catch(() => {});
+  }, [clip]);
+
+  // Hold Space while an action happens (clip playing).
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat || !video.current || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      e.preventDefault();
+      markStart.current = video.current.currentTime;
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || markStart.current === null || !video.current) return;
+      e.preventDefault();
+      const range = `${markStart.current.toFixed(2)}-${video.current.currentTime.toFixed(2)}`;
+      markStart.current = null;
+      setMarks((m) => (m.trim() ? `${m.trim()}, ${range}` : range));
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+    };
+  }, []);
+
+  async function run() {
+    const v = video.current;
+    if (!v) return;
+    setError(null);
+    try {
+      const actions = parseActions(marks);
+      v.pause();
+      setBusy('pixel');
+      const results = [await replay(v, 'pixel', actions, Number(latency), null)];
+      setBusy('loading hand model');
+      const detector = await loadHandDetector(delegate);
+      setBusy('hands');
+      results.push(await replay(v, 'hands', actions, Number(latency), detector));
+      detector.close();
+      setRuns(results);
+      const report = { clip: name, duration: v.duration, actions, latencyMs: Number(latency), download: mediapipeBytes(), runs: results };
+      (window as unknown as { __replay: unknown }).__replay = report;
+      console.info('[replay]', JSON.stringify(report));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Stack spacing={2} sx={{ p: 2, maxWidth: 900 }}>
+      <Typography variant="h5">Replay: pixel vs hands (experiment, Gemini mocked)</Typography>
+      <Button component="label" variant="outlined" sx={{ alignSelf: 'start' }}>
+        Choose clip (stays on this computer)
+        <input
+          hidden
+          type="file"
+          accept="video/*"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            setSrc(URL.createObjectURL(f));
+            setName(f.name);
+            setMarks(localStorage.getItem(`replay-marks:${f.name}`) ?? '');
+          }}
+        />
+      </Button>
+      {src && <video ref={video} src={src} controls muted playsInline style={{ width: '100%', maxWidth: 640 }} />}
+      <TextField
+        label="Actions (s): hold Space while the clip plays, or type 2-3.5, 6-7.2"
+        value={marks}
+        onChange={(e) => setMarks(e.target.value)}
+        onBlur={() => name && localStorage.setItem(`replay-marks:${name}`, marks)}
+        multiline
+      />
+      <TextField label="Mocked answer time (ms)" value={latency} onChange={(e) => setLatency(e.target.value)} sx={{ width: 220 }} />
+      <Button variant="contained" disabled={!src || !!busy} onClick={() => void run()} sx={{ alignSelf: 'start' }}>
+        {busy ? `Running: ${busy}…` : 'Run both'}
+      </Button>
+      {error && <Alert severity="error">{error}</Alert>}
+      {runs.length > 0 && (
+        <pre style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>
+          {runs
+            .map((r) => `${r.source}: ${JSON.stringify(r.score)}\n  skipped ${r.skipped}, tick ${r.tickMs.mean.toFixed(1)}/${r.tickMs.max.toFixed(1)} ms${r.hands ? `, hands ${JSON.stringify(r.hands)}` : ''}\n  looks ${r.looks.map((l) => `${l.at.toFixed(1)}${l.trigger[0]}`).join(' ')}`)
+            .join('\n')}
+        </pre>
+      )}
+    </Stack>
+  );
+}
