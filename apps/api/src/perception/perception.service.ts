@@ -1,0 +1,112 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import type {
+  ObservationResult,
+  ObserveStepInput,
+  PublicUser,
+} from '@guidelens/shared';
+import { Repository } from 'typeorm';
+import { AttemptsService } from '../attempts/attempts.service.js';
+import { GeminiService } from '../gemini/gemini.service.js';
+import { MediaAsset } from '../media/media-asset.entity.js';
+import { MediaService } from '../media/media.service.js';
+import { toHttpError, VerificationService } from '../verification/verification.service.js';
+import { referenceImages } from '../vision/references.js';
+import { toVisionStep } from '../vision/vision-input.js';
+import { analyseFrame } from './analyse.js';
+import { DEFAULT_CONFIRMATIONS, decide } from './decide.js';
+
+/**
+ * Advisory observation of one live frame (docs/ARCHITECTURE.md §6.3): phase, guidance, recognised
+ * change. Stores nothing and never approves or advances; the memory goes back to the client.
+ */
+@Injectable()
+export class PerceptionService {
+  private readonly logger = new Logger(PerceptionService.name);
+  /** One observation at a time per attempt; an overlapping tick is refused, not queued. */
+  private readonly inFlight = new Set<string>();
+
+  constructor(
+    private readonly attempts: AttemptsService,
+    private readonly gemini: GeminiService,
+    private readonly mediaService: MediaService,
+    private readonly config: ConfigService,
+    private readonly verification: VerificationService,
+    @InjectRepository(MediaAsset)
+    private readonly media: Repository<MediaAsset>,
+  ) {}
+
+  async observe(
+    attemptId: string,
+    input: ObserveStepInput,
+    user: PublicUser,
+  ): Promise<ObservationResult> {
+    if (this.inFlight.has(attemptId))
+      throw new ConflictException('An observation is already running');
+    // The step may be about to change: judging it now would spend a request on a stale step.
+    if (this.verification.isChecking(attemptId))
+      throw new ConflictException('A check is running; observation resumes after it');
+    this.inFlight.add(attemptId);
+    try {
+      return await this.run(attemptId, input, user);
+    } finally {
+      this.inFlight.delete(attemptId);
+    }
+  }
+
+  private async run(
+    attemptId: string,
+    input: ObserveStepInput,
+    user: PublicUser,
+  ): Promise<ObservationResult> {
+    const attempt = await this.attempts.get(attemptId, user);
+    if (attempt.internId !== user.id)
+      throw new NotFoundException('Attempt not found');
+    if (attempt.status !== 'in_progress')
+      throw new ConflictException('This attempt is no longer in progress');
+    if (input.stepId !== attempt.currentStepId)
+      throw new ConflictException('This is not the current step');
+
+    const bytes = Buffer.from(input.frame, 'base64');
+    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    if (!isJpeg) throw new BadRequestException('The frame must be a JPEG image');
+
+    const context = await this.attempts.context(attemptId, user);
+    const step = toVisionStep(context)!;
+    const confirmations = Number(
+      this.config.get<string>('OBSERVE_CONFIRMATIONS') ?? DEFAULT_CONFIRMATIONS,
+    );
+
+    let answer;
+    try {
+      answer = await analyseFrame(
+        this.gemini,
+        step,
+        { bytes, mimeType: 'image/jpeg' },
+        await referenceImages(context, this.media, this.mediaService),
+        input.memory,
+      );
+    } catch (error) {
+      throw toHttpError(error);
+    }
+    const { result, candidate } = decide(step, answer.data, input.memory, confirmations, input.moving);
+    const raw = answer.data;
+    this.logger.log(
+      `[observe] ${input.trigger}${input.moving ? ' (moving)' : ''} step "${step.title}": ${result.phase} (candidate ${candidate}, ${answer.model}${answer.fallback ? ' FALLBACK' : ''}, ${answer.latencyMs} ms)` +
+        ` | visibility ${raw.visibility}, activity ${raw.activity}, started ${raw.stepStarted}` +
+        ` | criteria ${raw.criteria.map((c) => `${c.criterionId}:${c.status}`).join(' ')}` +
+        ` | sees "${result.observedState}"` +
+        (result.change ? ` | action "${result.change}"` : '') +
+        (raw.mistake ? ` | mistake ${raw.mistake.kind}/${raw.mistake.certainty} "${raw.mistake.evidence}"` : '') +
+        ` | says ${result.message ? `"${result.message}"` : '-'} | streak ${result.memory.streak ? `${result.memory.streak.key}x${result.memory.streak.count}` : '-'}`,
+    );
+    return result;
+  }
+}

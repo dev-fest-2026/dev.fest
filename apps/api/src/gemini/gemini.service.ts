@@ -30,6 +30,12 @@ export class GeminiNotConfiguredError extends Error {
   }
 }
 
+/**
+ * The Gemini request budget (GEMINI_CALL_BUDGET) is used up, or only the verification reserve is
+ * left and this is not a verification. Never retried; nothing is approved without the call.
+ */
+export class GeminiBudgetError extends Error {}
+
 /** The model answered, but not with valid data — even after one repair attempt. */
 export class GeminiOutputError extends Error {}
 
@@ -71,8 +77,42 @@ export interface StructuredResult<T> {
 export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
   private client?: GoogleGenAI;
+  /**
+   * Requests sent (every attempt: retries, repairs and fallbacks count). Starts at
+   * GEMINI_BUDGET_ALREADY_USED, so a restart during a test run does not hand out the budget again.
+   */
+  private used: number;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly config: ConfigService) {
+    this.used = Math.max(0, Math.floor(Number(config.get<string>('GEMINI_BUDGET_ALREADY_USED') ?? 0)) || 0);
+    const { limit, verifyReserve } = this.usage();
+    if (limit !== null)
+      this.logger.log(
+        `Request budget: ${limit} Gemini requests (${verifyReserve} kept for verification), ${this.used} already used`,
+      );
+  }
+
+  /**
+   * Request budget for a controlled test (e.g. 20 on the free tier). Unset = no limit. Counted in
+   * memory from GEMINI_BUDGET_ALREADY_USED. GEMINI_VERIFY_RESERVE requests are kept for
+   * verification: other jobs stop when only the reserve is left.
+   */
+  usage(): { used: number; limit: number | null; remaining: number | null; verifyReserve: number } {
+    const raw = Number(this.config.get<string>('GEMINI_CALL_BUDGET'));
+    const limit = Number.isInteger(raw) && raw > 0 ? raw : null;
+    const reserve = Math.max(0, Math.floor(Number(this.config.get<string>('GEMINI_VERIFY_RESERVE') ?? 0)) || 0);
+    return { used: this.used, limit, remaining: limit === null ? null : Math.max(0, limit - this.used), verifyReserve: reserve };
+  }
+
+  private spend(job: GeminiJob): void {
+    const { remaining, verifyReserve, limit } = this.usage();
+    if (remaining !== null && remaining <= 0)
+      throw new GeminiBudgetError(`The AI request budget for this run is used up (${limit} requests).`);
+    if (remaining !== null && job !== 'verify' && remaining <= verifyReserve)
+      throw new GeminiBudgetError(`Only ${remaining} AI requests are left, kept for checking steps.`);
+    this.used++;
+    this.logger.log(`[budget] ${job} request ${this.used}${limit ? ` of ${limit}` : ''}`);
+  }
 
   get configured(): boolean {
     return !!this.config.get<string>('GEMINI_API_KEY');
@@ -137,6 +177,7 @@ export class GeminiService {
   private async call<T>(model: string, req: StructuredRequest<T>, parts: Part[], tries: number): Promise<string> {
     const ai = this.getClient();
     for (let attempt = 1; ; attempt++) {
+      this.spend(req.job);
       try {
         const response = await ai.models.generateContent({
           model,
@@ -152,11 +193,14 @@ export class GeminiService {
         return response.text ?? '';
       } catch (error) {
         const retryable = isRetryable(error);
+        const reason = describeError(error);
         if (retryable && attempt < tries) {
+          this.logger.warn(`[${req.job}] ${model} request ${this.used} failed (${reason}); retrying once`);
           await new Promise((resolve) => setTimeout(resolve, 1500));
           continue;
         }
-        throw new GeminiCallError(describeError(error), retryable);
+        this.logger.warn(`[${req.job}] ${model} request ${this.used} failed (${reason})`);
+        throw new GeminiCallError(reason, retryable);
       }
     }
   }

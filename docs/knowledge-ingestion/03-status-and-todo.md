@@ -37,18 +37,19 @@ Patterns approximate a human check; an author still compares every draft with th
 | # | Item | Notes |
 |---|---|---|
 | 1 | Test `gemini-3.5-flash` on real manuals and prompt v3 | Only flash-lite has run on real furniture manuals (steps, pages, parts right; criteria vague, counts missed). Run `eval-ingestion.mjs --manual` once the daily quota resets. |
-| 2 | Step progression decision | `nextStepId()` moves the intern on while their proof is still **pending** review. The shared schema says this is intended; needs a team decision. |
+| 2 | ~~Step progression~~ | Done: proof alone no longer advances. A step is approved only by `POST /api/attempts/:id/verify` (APPROVED), then the attempt moves on; after the last step it is completed. See `docs/visual-perception/README.md`. |
 | 3 | Duplicate upload detection | SHA-256 per user + task (action guide A2). Planned last. |
 
 ## Needs a decision or another owner
 
 - **Gemini quota:** the current key is on the free tier, with 20 requests per day per model. That is risky for a live demo; billing or credits are needed.
-- **Platform migration (teammates):** Firestore, Cloud Storage and Firebase Auth replace the local Postgres and storage; move `GEMINI_API_KEY` to Secret Manager for deployment.
+- **⚠️ FLAG: development database only.** Everything here runs on the existing PostgreSQL, NestJS and attempt endpoints to stay compatible with the team's implementation. It is for development, not production. **Platform migration (teammates):** Firestore, Cloud Storage and Firebase Auth replace the local Postgres and storage before release; move `GEMINI_API_KEY` to Secret Manager for deployment.
 
 ## For the verification module
 
 - Manual check ids are positional (`m1`…) within the pinned version, so they never shift during an attempt.
 - `sourcePage` is null when the task has no manual or the step has no page.
+- Common mistakes have ids too (`x1`…), and the context includes `nextStep` (for premature-action detection).
 
 ## Running locally
 

@@ -11,6 +11,8 @@ import { AttemptsModule } from './attempts/attempts.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { GeminiModule } from './gemini/gemini.module.js';
 import { IngestionModule } from './ingestion/ingestion.module.js';
+import { PerceptionModule } from './perception/perception.module.js';
+import { VerificationModule } from './verification/verification.module.js';
 import { MediaStorageModule } from './storage/media-storage.module.js';
 
 const nodeEnv = process.env.NODE_ENV ?? 'development';
@@ -31,6 +33,8 @@ const nodeEnv = process.env.NODE_ENV ?? 'development';
     AttemptsModule,
     GeminiModule,
     IngestionModule,
+    VerificationModule,
+    PerceptionModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

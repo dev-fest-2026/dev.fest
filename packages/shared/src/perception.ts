@@ -1,0 +1,171 @@
+import { z } from "zod";
+import {
+  CRITERION_STATUSES,
+  MISTAKE_KINDS,
+  OBSERVATION_PHASES,
+  OBSERVE_TRIGGERS,
+} from "./enums.js";
+
+/**
+ * Visual perception for the heartbeat (`POST /attempts/:id/observe`, docs/ARCHITECTURE.md §6.3,
+ * §7.5). Advisory only: it tells incomplete work from real mistakes and suggests when to verify,
+ * but it never approves or advances a step — that is verification's job.
+ */
+
+/** Box in the analysed frame: [ymin, xmin, ymax, xmax], integers 0–1000. Advisory UI only. */
+export const box2dSchema = z.tuple([
+  z.number(),
+  z.number(),
+  z.number(),
+  z.number(),
+]);
+
+/** Gemini's answer for one frame (Gemini JSON-Schema subset). The server validates it (decide.ts). */
+export const perceptionModelSchema = z.object({
+  visibility: z
+    .enum(["GOOD", "PARTIAL", "POOR"])
+    .describe("How well the frame shows the work area."),
+  objects: z
+    .array(
+      z.object({
+        label: z
+          .string()
+          .describe("One of the required objects, exactly as given."),
+        presence: z
+          .enum(["PRESENT", "ABSENT", "NOT_VISIBLE"])
+          .describe("NOT_VISIBLE = hidden or out of frame, not proven absent."),
+        box2d: z
+          .array(z.number())
+          .nullable()
+          .describe(
+            "[ymin, xmin, ymax, xmax] 0-1000 in the current frame, or null.",
+          ),
+      }),
+    )
+    .describe("Each required object of the step."),
+  criteria: z
+    .array(
+      z.object({
+        criterionId: z
+          .string()
+          .describe("The criterion id exactly as given (c1, c2…)."),
+        status: z.enum(CRITERION_STATUSES),
+        evidence: z
+          .string()
+          .describe("What is visible that supports this status."),
+      }),
+    )
+    .describe("One entry per criterion."),
+  activity: z
+    .enum(["IDLE", "WORKING", "UNKNOWN"])
+    .describe("WORKING = hands visibly doing the step now."),
+  stepStarted: z
+    .boolean()
+    .describe(
+      "true if this step's own action has begun: the scene has moved on from the previous step's result.",
+    ),
+  observedState: z
+    .string()
+    .describe("One sentence: the current visible state of the work."),
+  change: z
+    .string()
+    .nullable()
+    .describe(
+      "What changed since the previous observation (the action done), or null if nothing or no previous.",
+    ),
+  mistake: z
+    .object({
+      kind: z.enum(MISTAKE_KINDS),
+      mistakeId: z
+        .string()
+        .nullable()
+        .describe(
+          "For KNOWN: the common mistake id (x1, x2…). Otherwise null.",
+        ),
+      evidence: z.string().describe("What is visible that proves the mistake."),
+      certainty: z.enum(["CLEAR", "POSSIBLE"]),
+      correction: z.string().describe("One short instruction that fixes it."),
+    })
+    .nullable()
+    .describe(
+      "Only an actual mistake. Unfinished work is not a mistake: use null.",
+    ),
+  viewRequest: z
+    .string()
+    .nullable()
+    .describe("If the view is not good enough: what to show. Otherwise null."),
+});
+export type PerceptionModelOutput = z.infer<typeof perceptionModelSchema>;
+
+/**
+ * What the heartbeat remembers about the current step between observations. Small, sent as text
+ * to the model (action recognition from state changes) and used to confirm a finding over
+ * consecutive frames. The server returns the updated memory; the client sends it back next time.
+ * A forged memory can only change hints, never progression.
+ */
+export const stepMemorySchema = z.object({
+  stepId: z.string().max(64),
+  observations: z.number().int().min(0),
+  lastState: z.string().max(300),
+  lastCriteria: z.record(z.string(), z.enum(CRITERION_STATUSES)),
+  /** The candidate finding seen in a row (e.g. KNOWN:x1, VIOLATED:c2, READY, UNSEEN, IDLE). */
+  streak: z
+    .object({
+      key: z.string().max(80),
+      count: z.number().int().min(1),
+      /** The finding reached its threshold and was said; it is not said again while it lasts. */
+      confirmed: z.boolean().default(false),
+    })
+    .nullable(),
+});
+export type StepMemory = z.infer<typeof stepMemorySchema>;
+
+export const observationResultSchema = z.object({
+  stepId: z.string(),
+  phase: z.enum(OBSERVATION_PHASES),
+  /** Something to say or show. Only set on the observation that confirms a finding, so it is not repeated. */
+  message: z.string().nullable(),
+  highlights: z.array(z.object({ label: z.string(), box2d: box2dSchema })),
+  mistake: z
+    .object({
+      kind: z.enum(MISTAKE_KINDS),
+      mistakeId: z.string().nullable(),
+      evidence: z.string(),
+    })
+    .nullable(),
+  observedState: z.string(),
+  /** The action recognised since the previous observation, if any. */
+  change: z.string().nullable(),
+  memory: stepMemorySchema,
+});
+export type ObservationResult = z.infer<typeof observationResultSchema>;
+
+/** Largest live frame accepted by /observe (decoded JPEG bytes). The client sends ~640 px frames. */
+export const OBSERVE_FRAME_MAX_BYTES = 1_000_000;
+
+/** One heartbeat tick: a live frame of the current step (base64 JPEG, not stored) and the memory. */
+export const observeStepSchema = z.object({
+  stepId: z.uuid(),
+  /** Base64 JPEG without a data: prefix. */
+  frame: z
+    .string()
+    .min(100)
+    .max(Math.ceil((OBSERVE_FRAME_MAX_BYTES * 4) / 3)),
+  memory: stepMemorySchema.nullable().default(null),
+  /** Why the client looked (logged; lets a run be audited request by request). */
+  trigger: z.enum(OBSERVE_TRIGGERS).default("MANUAL"),
+  /** The scene was still moving: a mistake seen in this frame needs one more confirming look. */
+  moving: z.boolean().default(false),
+});
+export type ObserveStepInput = z.infer<typeof observeStepSchema>;
+
+/** Gemini requests made by this API process (all jobs, retries and fallbacks included). */
+export const aiUsageSchema = z.object({
+  used: z.number().int(),
+  /** null = no budget set (GEMINI_CALL_BUDGET). */
+  limit: z.number().int().nullable(),
+  remaining: z.number().int().nullable(),
+  /** Requests kept for verification: observation stops when only these are left. */
+  verifyReserve: z.number().int(),
+});
+export type AiUsage = z.infer<typeof aiUsageSchema>;

@@ -2,7 +2,7 @@ import type { ConfigService } from '@nestjs/config';
 import { ApiError } from '@google/genai';
 import { z } from 'zod';
 import { workflowDraftSchema } from '@guidelens/shared';
-import { GeminiCallError, GeminiService, parseOutput, toGeminiSchema } from './gemini.service.js';
+import { GeminiBudgetError, GeminiCallError, GeminiService, parseOutput, toGeminiSchema } from './gemini.service.js';
 
 describe('parseOutput', () => {
   const schema = z.object({ n: z.number() });
@@ -78,4 +78,64 @@ describe('GeminiService model choice', () => {
     });
     await expect(service.generateStructured(request)).rejects.toBeInstanceOf(GeminiCallError);
   });
+
+  it('counts every request against GEMINI_CALL_BUDGET and keeps the reserve for verification', async () => {
+    const service = make({ GEMINI_API_KEY: 'k', GEMINI_CALL_BUDGET: '3', GEMINI_VERIFY_RESERVE: '1' }, async () => ({
+      text: '{"ok":true}',
+    }));
+    await service.generateStructured({ ...request, job: 'observe' });
+    await service.generateStructured({ ...request, job: 'observe' });
+    expect(service.usage()).toEqual({ used: 2, limit: 3, remaining: 1, verifyReserve: 1 });
+    await expect(service.generateStructured({ ...request, job: 'observe' })).rejects.toBeInstanceOf(GeminiBudgetError);
+    await service.generateStructured({ ...request, job: 'verify' });
+    await expect(service.generateStructured({ ...request, job: 'verify' })).rejects.toBeInstanceOf(GeminiBudgetError);
+    expect(service.usage().used).toBe(3);
+  });
+
+  it('has no limit when GEMINI_CALL_BUDGET is unset', () => {
+    expect(make({}, vi.fn()).usage()).toEqual({ used: 0, limit: null, remaining: null, verifyReserve: 0 });
+  });
+
+  it('counts every attempt: same-model retry, fallback and repair', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      let n = 0;
+      const retry = make({ GEMINI_API_KEY: 'k', GEMINI_CALL_BUDGET: '20', GEMINI_OBSERVE_MODEL: 'only' }, async () => {
+        if (n++ === 0) throw new ApiError({ message: 'busy', status: 429 });
+        return { text: '{"ok":true}' };
+      });
+      const pending = retry.generateStructured({ ...request, job: 'observe' });
+      await vi.runAllTimersAsync();
+      await pending;
+      expect(retry.usage().used).toBe(2); // the retry is a second request
+
+      const fallback = make({ GEMINI_API_KEY: 'k', GEMINI_INGEST_MODEL: 'busy,spare' }, async ({ model }) => {
+        if (model === 'busy') throw new ApiError({ message: 'overloaded', status: 503 });
+        return { text: '{"ok":true}' };
+      });
+      await fallback.generateStructured(request);
+      expect(fallback.usage().used).toBe(2);
+
+      let m = 0;
+      const repair = make({ GEMINI_API_KEY: 'k' }, async () => ({ text: m++ === 0 ? '{oops' : '{"ok":true}' }));
+      await repair.generateStructured(request);
+      expect(repair.usage().used).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts from GEMINI_BUDGET_ALREADY_USED, so a restart does not reset the budget', async () => {
+    const service = make(
+      { GEMINI_API_KEY: 'k', GEMINI_CALL_BUDGET: '20', GEMINI_VERIFY_RESERVE: '2', GEMINI_BUDGET_ALREADY_USED: '17' },
+      async () => ({ text: '{"ok":true}' }),
+    );
+    expect(service.usage()).toMatchObject({ used: 17, remaining: 3 });
+    await service.generateStructured({ ...request, job: 'observe' });
+    await expect(service.generateStructured({ ...request, job: 'observe' })).rejects.toBeInstanceOf(GeminiBudgetError);
+    await service.generateStructured({ ...request, job: 'verify' });
+    await service.generateStructured({ ...request, job: 'verify' });
+    await expect(service.generateStructured({ ...request, job: 'verify' })).rejects.toBeInstanceOf(GeminiBudgetError);
+  });
 });
+

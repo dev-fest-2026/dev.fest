@@ -1,0 +1,178 @@
+import type {
+  CriterionStatus,
+  ObservationPhase,
+  ObservationResult,
+  PerceptionModelOutput,
+  StepMemory,
+} from '@guidelens/shared';
+import type { VisionStep } from '../vision/vision-input.js';
+
+/**
+ * How many observations in a row must agree before a mistake is corrected or the step is called
+ * ready. Higher = fewer false corrections, slower guidance. Unexpected (unlisted) mistakes need one
+ * more. Configurable (OBSERVE_CONFIRMATIONS); tuned with scripts/eval-vision.mjs --confirm.
+ */
+export const DEFAULT_CONFIRMATIONS = 2;
+
+export interface Decision {
+  result: ObservationResult;
+  /** The phase this frame alone suggests, before confirmation (used by the evaluation). */
+  candidate: ObservationPhase;
+}
+
+type Box = [number, number, number, number];
+const norm = (text: string) => text.trim().toLowerCase();
+
+function validBox(box: number[] | null): Box | null {
+  if (!box || box.length !== 4 || !box.every(Number.isFinite)) return null;
+  const [y0, x0, y1, x1] = box.map(Math.round) as Box;
+  const inRange = [y0, x0, y1, x1].every((v) => v >= 0 && v <= 1000);
+  return inRange && y0 < y1 && x0 < x1 ? [y0, x0, y1, x1] : null;
+}
+
+/** Keeps only a mistake the step can support; a KNOWN id that does not exist becomes UNEXPECTED. */
+function usableMistake(
+  raw: PerceptionModelOutput['mistake'],
+  step: VisionStep,
+) {
+  if (!raw || raw.certainty !== 'CLEAR' || !raw.evidence.trim()) return null;
+  const known =
+    raw.kind === 'KNOWN'
+      ? step.commonMistakes.find((m) => m.id === raw.mistakeId)
+      : undefined;
+  if (raw.kind === 'KNOWN' && known)
+    return {
+      kind: 'KNOWN' as const,
+      mistakeId: known.id,
+      evidence: raw.evidence,
+      fix: raw.correction.trim() || known.text,
+    };
+  if (raw.kind === 'PREMATURE' && step.nextStep)
+    return {
+      kind: 'PREMATURE' as const,
+      mistakeId: null,
+      evidence: raw.evidence,
+      fix: raw.correction.trim() || `Not yet: finish "${step.title}" first.`,
+    };
+  return {
+    kind: 'UNEXPECTED' as const,
+    mistakeId: null,
+    evidence: raw.evidence,
+    fix: raw.correction.trim() || 'Check this step again.',
+  };
+}
+
+/**
+ * Turns one model observation into a phase for the heartbeat. Pure and deterministic.
+ * An unfinished step is never a mistake: correction needs an explicit mistake or a VIOLATED
+ * criterion, confirmed over consecutive observations. Never approves anything.
+ */
+export function decide(
+  step: VisionStep,
+  raw: PerceptionModelOutput,
+  memory: StepMemory | null,
+  confirmations = DEFAULT_CONFIRMATIONS,
+  /** The frame was taken while the scene was moving: a mistake in it needs one more look. */
+  moving = false,
+): Decision {
+  const previous = memory?.stepId === step.id ? memory : null;
+  const n = Math.max(1, Math.floor(confirmations));
+
+  const required = new Map(step.requiredObjects.map((o) => [norm(o), o]));
+  const highlights = raw.objects.flatMap((o) => {
+    const label = required.get(norm(o.label));
+    const box = validBox(o.box2d);
+    return label && box && o.presence === 'PRESENT'
+      ? [{ label, box2d: box }]
+      : [];
+  });
+
+  const answered = new Map<string, CriterionStatus>();
+  for (const c of raw.criteria)
+    if (!answered.has(c.criterionId)) answered.set(c.criterionId, c.status);
+  // A criterion without an answer is treated as not visible, never as satisfied.
+  const statuses = Object.fromEntries(
+    step.criteria.map((c) => [c.id, answered.get(c.id) ?? 'NOT_VISIBLE']),
+  ) as Record<string, CriterionStatus>;
+  const mandatory = step.criteria.filter((c) => c.mandatory);
+  const mistake = usableMistake(raw.mistake, step);
+  const violated = mandatory.find((c) => statuses[c.id] === 'VIOLATED');
+  const change = previous ? raw.change?.trim() || null : null;
+
+  let candidate: ObservationPhase;
+  let key: string | null;
+  let needed = n;
+  let message = '';
+  if (mistake) {
+    candidate = 'MISTAKE';
+    key = `${mistake.kind}:${mistake.mistakeId ?? ''}`;
+    if (mistake.kind === 'UNEXPECTED') needed = n + 1;
+    if (moving) needed += 1;
+    message = mistake.fix;
+  } else if (violated) {
+    candidate = 'MISTAKE';
+    key = `VIOLATED:${violated.id}`;
+    if (moving) needed += 1;
+    message = `Check this: ${violated.condition}`;
+  } else if (
+    raw.visibility === 'POOR' ||
+    (raw.activity !== 'WORKING' &&
+      mandatory.some((c) => statuses[c.id] === 'NOT_VISIBLE'))
+  ) {
+    candidate = 'UNCERTAIN';
+    key = 'UNSEEN';
+    message =
+      raw.viewRequest?.trim() || 'Show the whole work area to the camera.';
+  } else if (
+    mandatory.length > 0 &&
+    mandatory.every((c) => statuses[c.id] === 'SATISFIED')
+  ) {
+    candidate = 'READY_TO_VERIFY';
+    key = 'READY';
+    message = 'Looks done. Tap "Check my step".';
+  } else if (raw.stepStarted || raw.activity === 'WORKING' || change) {
+    // Criteria kept from earlier steps are already satisfied at the start, so they don't count as progress.
+    candidate = 'IN_PROGRESS';
+    key = null;
+  } else {
+    candidate = 'NOT_STARTED';
+    key = 'IDLE';
+    message = `To start: ${step.instruction}`;
+  }
+
+  const same = key !== null && previous?.streak?.key === key ? previous.streak : null;
+  const count = same ? same.count + 1 : 1;
+  const confirmed = count >= needed;
+  // Mistakes and readiness wait for confirmation; until then the person is simply working.
+  const gated = candidate === 'MISTAKE' || candidate === 'READY_TO_VERIFY';
+  const phase: ObservationPhase =
+    gated && count < needed ? 'IN_PROGRESS' : candidate;
+
+  return {
+    candidate,
+    result: {
+      stepId: step.id,
+      phase,
+      // Said once, on the observation that first reaches the threshold; not repeated while it lasts.
+      message: key !== null && confirmed && !same?.confirmed ? message : null,
+      highlights,
+      mistake:
+        phase === 'MISTAKE' && mistake
+          ? {
+              kind: mistake.kind,
+              mistakeId: mistake.mistakeId,
+              evidence: mistake.evidence,
+            }
+          : null,
+      observedState: raw.observedState.trim(),
+      change,
+      memory: {
+        stepId: step.id,
+        observations: (previous?.observations ?? 0) + 1,
+        lastState: raw.observedState.trim().slice(0, 300),
+        lastCriteria: statuses,
+        streak: key !== null ? { key, count, confirmed } : null,
+      },
+    },
+  };
+}

@@ -21,3 +21,9 @@ apps/api/.storage/
 .idea
 .vscode
 .DS_Store
+
+# Test photos for the vision evaluation (people's hands): kept local unless the team decides to share them
+docs/visual-perception/photos/*
+!docs/visual-perception/photos/.gitkeep
+# Raw Gemini answers from scripts/eval-vision.mjs --save
+apps/api/vision-results*.json
