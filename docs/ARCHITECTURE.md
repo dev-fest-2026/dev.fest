@@ -27,6 +27,8 @@ Upload manual → Generate structured workflow → Expert reviews & publishes
 
 The design notes and the baseline code disagree in several places. Decisions below are the ones this document builds on.
 
+> **⚠️ FLAG: Postgres is development only, not production.** Development runs on the team's existing PostgreSQL + TypeORM, NestJS modules and attempt endpoints (`/api/attempts/...`, `attempts` = sessions), so new modules stay compatible with the current implementation. **Do not deploy this to production.** Firestore (with Cloud Storage and Firebase Auth) replaces it before release, behind the repository seam (decision 1). New code should keep database access inside services/repositories so the port stays mechanical.
+
 | # | Topic | Design notes say | Code does today | Decision | Reason |
 |---|---|---|---|---|---|
 | 1 | Database | Firestore (competition requirement) | Postgres + TypeORM + migrations | **Firestore**, behind repository interfaces. Port *after* the AI loop works on the current DB. | Requirement is real, but migrating first would block the AI work that is judged. Repositories make the swap mechanical. |
@@ -105,7 +107,7 @@ flowchart LR
   TT -->|REST| SES & REP
   HB -->|frame + stepId| GUI
   MC -->|confirmations| SES
-  HB -->|VERIFY decision| VER
+  HB -->|READY_TO_VERIFY phase| VER
   GUI --> OV & VO
   VO <-->|ephemeral token, WebSocket| GL
   Client -->|ID token| AUTH
@@ -152,7 +154,7 @@ flowchart LR
 | **ingestion** | NEW | Run PDF → workflow generation; track status `queued/processing/ready/failed` with retry | `POST /tasks/:id/generate`, `GET /tasks/:id/ingestion` |
 | **tasks** (workflows) | IMPL + MODIFY | CRUD, reorder, publish validation (now also: every step has ≥1 mandatory criterion) | `/tasks`, `/tasks/:id/steps`, `/tasks/:id/publish` |
 | **attempts** (sessions) | IMPL + MODIFY | Start/resume, current step, submissions, manual confirmations, completion; **fix `nextStepId`** | `/attempts`, `/attempts/:id/steps/:stepId/confirm` |
-| **guidance** | NEW | Lightweight frame observation → decision + highlights + short message | `POST /attempts/:id/observe` |
+| **guidance** | NEW | Lightweight frame observation → phase + highlights + short message | `POST /attempts/:id/observe` |
 | **verification** | NEW | Strict per-criterion judge + deterministic rule engine; persists result | `POST /attempts/:id/steps/:stepId/verify` |
 | **report** | NEW | Aggregate session into a completion report | `GET /attempts/:id/report` |
 | **live-token** | NEW | Mint ephemeral Gemini Live token, scoped to one session | `POST /live/token` |
@@ -219,14 +221,14 @@ flowchart TD
   Q -- no --> RV[say: 'need a clearer view'<br/>(rate-limited)] --> T
   Q -- yes --> CH{changed since<br/>last frame?}
   CH -- no --> T
-  CH -- yes --> OB[POST /observe<br/>frame + stepId]
+  CH -- yes --> OB[POST /observe<br/>frame + stepId + step memory]
   OB --> ST{response for<br/>current step?}
   ST -- no, stale --> T
-  ST -- yes --> D{decision}
-  D -- CONTINUE --> T
-  D -- CORRECT --> C[draw highlight + speak correction<br/>(suppress repeats)] --> T
-  D -- REQUEST_VIEW --> R[speak angle hint] --> T
-  D -- READY_TO_VERIFY --> V[capture best frame<br/>POST /verify]
+  ST -- yes --> D{phase}
+  D -- NOT_STARTED / IN_PROGRESS --> T
+  D -- MISTAKE --> C[draw highlight + speak correction<br/>(said once per confirmed mistake)] --> T
+  D -- UNCERTAIN --> R[speak angle hint<br/>(once confirmed)] --> T
+  D -- READY_TO_VERIFY --> V[offer 'Check my step'<br/>POST /verify]
   V --> RE{rule engine result}
   RE -- APPROVED --> N[advance step, clear overlays,<br/>speak next instruction] --> T
   RE -- NEEDS_CONFIRMATION --> M[show manual checks] --> V
@@ -239,7 +241,8 @@ Rules the controller enforces (client side, ~150 lines of TS):
 - **Change detection**: downscaled frame diff; unchanged scene → no API call (main cost control).
 - **Stale discard**: every response carries `stepId`; ignored if the step changed.
 - **Repetition suppression**: same correction not spoken twice within N seconds.
-- **Silence by default**: `CONTINUE` produces nothing; continuous observation ≠ continuous talking.
+- **Silence by default**: `NOT_STARTED` and `IN_PROGRESS` produce nothing (except one reminder when idle); continuous observation ≠ continuous talking.
+- **Step memory**: the client keeps the small `StepMemory` the server returns and sends it back with the next frame; it carries the previous state (for action recognition) and the confirmation count. No previous image is sent.
 - **User wins**: user speech or a tap pauses the loop; questions go to Live (or a text answer).
 - The user can also press **"Check my step"** at any time → goes straight to verify (also the fallback if the loop misbehaves in the demo).
 
@@ -325,12 +328,29 @@ Ingestion prompt rules: each criterion must be **visually observable from one ph
 
 ### 7.5 Reasoning — observation vs. verification
 
-**Observation** (`/observe`, frequent, cheap) answers: *what is happening relative to this step?*
+**Observation** (`/observe`, frequent, cheap) answers: *what is happening relative to this step?* Contract: `packages/shared/src/perception.ts`.
 ```ts
-ObservationResult { stepId, decision: 'CONTINUE'|'CORRECT'|'REQUEST_VIEW'|'READY_TO_VERIFY',
-                    message?: string, highlights?: {label, box_2d}[], matchedMistake?: string }
+ObservationResult { stepId, phase: 'NOT_STARTED'|'IN_PROGRESS'|'MISTAKE'|'UNCERTAIN'|'READY_TO_VERIFY',
+                    message: string|null, highlights: {label, box2d}[],
+                    mistake: {kind: 'KNOWN'|'UNEXPECTED'|'PREMATURE', mistakeId: 'x1'|null, evidence}|null,
+                    observedState, change: string|null, memory: StepMemory }
 ```
-Prompt is grounded on instruction, requiredObjects, commonMistakes. It may suggest, never approve.
+The model reports, per criterion, `SATISFIED | NOT_YET | VIOLATED | NOT_VISIBLE`. **An unsatisfied criterion is not a mistake**: `NOT_YET` (unfinished, nothing wrong) is separate from `VIOLATED` (wrong in a way continuing will not fix); when unsure the model must say `NOT_YET`. It also reports `stepStarted` (this step's own action has begun, compared with the previous step's result; conditions kept from earlier steps don't count), `activity`, the `change` since the previous observation (the recognised action), and at most one mistake:
+- `KNOWN`: one of the step's `commonMistakes` (ids `x1…` in `StepContext.commonMistakes`);
+- `PREMATURE`: the **next step's action** has been done or is being done (the next step is in the context, marked "not yet"); parts for later steps merely lying ready are not premature;
+- `UNEXPECTED`: any other clear error; certainty `CLEAR` or `POSSIBLE` (POSSIBLE never corrects).
+
+`decide()` (`apps/api/src/perception/decide.ts`, pure, unit-tested) turns that into a phase; first match wins:
+
+| # | Condition | Phase | Message |
+|---|---|---|---|
+| 1 | a CLEAR mistake, or a VIOLATED mandatory criterion | `MISTAKE` once seen in N consecutive observations (N+1 for UNEXPECTED); `IN_PROGRESS` before | the correction, once |
+| 2 | visibility POOR, or a mandatory criterion NOT_VISIBLE while not working | `UNCERTAIN` | view request, once at N |
+| 3 | every mandatory criterion SATISFIED | `READY_TO_VERIFY` after N; `IN_PROGRESS` before | "Check my step", once |
+| 4 | stepStarted, working, or a change since last time | `IN_PROGRESS` | — |
+| 5 | otherwise | `NOT_STARTED` | one reminder at N |
+
+N = `OBSERVE_CONFIRMATIONS` (default 2): higher means fewer false corrections and slower guidance. Unknown ids, labels and invalid boxes are dropped; a missing criterion is `NOT_VISIBLE`. It may suggest, never approve: `READY_TO_VERIFY` only offers verification.
 
 **Verification** (`/verify`, rare, strict) answers: *does each criterion hold in this evidence?*
 ```ts
@@ -352,6 +372,8 @@ if any mandatory check confidence < threshold       → INSUFFICIENT_EVIDENCE
 if manualChecks not all confirmed                   → NEEDS_CONFIRMATION
 else                                                → APPROVED (advance)
 ```
+
+Implemented in `apps/api/src/verification/rules.ts` (`POST /api/attempts/:id/verify {stepId, confirmedManualChecks}`, on the latest pending photo of the current step). Manual confirmations are checked **before** the model call (same outcome, no wasted call). Confidence threshold: `VERIFY_MIN_CONFIDENCE` (default 0.6). Outcomes map to the submission: APPROVED → `approved` + advance (attempt `completed` after the last step), REJECTED → `rejected` with the fix as the note, otherwise it stays `pending`. Proof alone never advances. A model failure returns 502 and changes nothing. Verification does not reuse observation output.
 
 Asymmetry is intentional: the engine is biased toward **false rejection over false acceptance** (FAR is the headline metric). Optional for the demo: require two consecutive PASS verdicts on different frames for high-risk criteria.
 
@@ -414,7 +436,7 @@ erDiagram
 ```
 PDF ──► Storage ──► Gemini ──► WorkflowDraft ──► Firestore(task) ──► expert edit ──► published
                                                                 │
-camera frame ─(not stored)─► /observe ─► Gemini ─► decision ────┤ (client UI only)
+camera frame ─(not stored)─► /observe ─► Gemini ─► phase ───────┤ (client UI only)
                                                                 │
 evidence frame ─► Storage ─► /verify ─► Gemini ─► checks ─► rule engine ─► Firestore(submission, attempt)
                                                                                  │
@@ -481,15 +503,16 @@ Explicitly **not** used: vector DB, Document AI, BigQuery, Pub/Sub/queues, Redis
 | Tasks/steps editor, draft→publish | ✔ | criteria editors, publish rule | — |
 | Media upload + checks | ✔ (image/video) | add pdf | — |
 | Camera + quality gate | ✔ | overlay usage | — |
-| Attempts/resume/submissions | ✔ | fix `nextStepId`, set `completedAt` | manual confirmations |
+| Attempts/resume/submissions | ✔ (advance only on approval, `completedAt`) | — | — |
 | Ingestion (PDF → workflow) | — | — | ✔ |
-| Gemini gateway | — | — | ✔ |
-| Verification judge + rule engine | — | — | ✔ |
-| Heartbeat / observe / overlays | — | — | ✔ |
-| Voice adapter (Live + fallback) | — | — | ✔ |
+| Gemini gateway | ✔ | — | — |
+| Verification judge + rule engine | ✔ ("Check my step", manual confirmations) | tune on photo set | — |
+| Observation (prompt, `decide()`, contract) | ✔ `POST /attempts/:id/observe`, request budget (`GEMINI_CALL_BUDGET`) | live finger test (docs/visual-perception/LIVE-TEST.md) | — |
+| Heartbeat / overlays | ✔ `apps/web/src/components/live/heartbeat.ts` (hybrid triggers, single flight, generations, error back-off, pause on check/speech/hidden tab; tests H1–H7), boxes with labels only while the picture matches the analysed frame (`overlay.ts`) | live run | arrows |
+| Voice adapter (Live + fallback) | ✔ `speechSynthesis` port (`voice.ts`: interrupt/queue, no repeat within 20 s, on/off, captions = on-screen text) | live run | 🚩 Gemini Live port, Sinhala/Tamil |
 | Report | — | — | ✔ |
 | Firebase Auth / Firestore / GCS / Cloud Run | — | replace infra | ✔ |
-| FAR evaluation script | — | — | ✔ |
+| Vision evaluation script (FAR, false corrections, latency) | ✔ `scripts/eval-vision.mjs` | — | photo sets |
 | Video ingestion | — | — | PHASE 2 |
 
 **Order (Dec 6–10):**

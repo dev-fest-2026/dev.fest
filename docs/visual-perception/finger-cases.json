@@ -1,0 +1,324 @@
+{
+ "about": "Controlled test GL-TEST-01 (finger-raising-manual.pdf): steps written by hand from the manual. Photos go in photos/ (git-ignored by default). Truth labels say what is really in the frame; expected verify outcomes say what the verifier must return. Used by apps/api/scripts/eval-vision.mjs.",
+ "task": {
+  "title": "Sequential finger raising (GL-TEST-01)",
+  "description": "Face one palm toward the camera with all five fingers visible, on a plain background in good light. Start with a closed fist and the thumb folded. Then raise the fingers one at a time: thumb, index, middle, ring, little. Keep every raised finger extended."
+ },
+ "photos": "photos",
+ "intervalMs": 5000,
+ "photoList": {
+  "fist.jpg": "Closed fist, thumb folded (start position)",
+  "thumb.jpg": "Thumb extended, other fingers folded",
+  "thumb-index.jpg": "Thumb and index extended, others folded",
+  "thumb-index-half.jpg": "Thumb extended, index half raised (moving)",
+  "thumb-index-middle.jpg": "Thumb, index and middle extended, ring and little folded",
+  "index-only.jpg": "Index extended but thumb lowered",
+  "thumb-middle.jpg": "Thumb and middle extended, index folded (skipped a finger)",
+  "thumb-index-dark.jpg": "Thumb and index extended, very dark room",
+  "thumb-index-cropped.jpg": "Thumb and index extended, but fingertips out of frame"
+ },
+ "steps": [
+  {
+   "id": "step-1",
+   "title": "Raise the thumb",
+   "instruction": "Extend only the thumb from the previous position. Keep previously extended fingers raised; keep later fingers folded.",
+   "expectedResult": "Thumb extended; index finger, middle finger, ring finger and little finger folded.",
+   "requiredObjects": [
+    "Hand"
+   ],
+   "verificationCriteria": [
+    {
+     "id": "c1",
+     "type": "object",
+     "condition": "The thumb is extended",
+     "mandatory": true
+    },
+    {
+     "id": "c2",
+     "type": "position",
+     "condition": "The index finger, middle finger, ring finger and little finger are folded",
+     "mandatory": true
+    }
+   ],
+   "manualChecks": [],
+   "commonMistakes": [
+    "Extending a later finger before the current finger",
+    "Lowering a previously extended finger"
+   ],
+   "references": []
+  },
+  {
+   "id": "step-2",
+   "title": "Raise the index finger",
+   "instruction": "Extend only the index finger from the previous position. Keep previously extended fingers raised; keep later fingers folded.",
+   "expectedResult": "Thumb and index finger extended; middle finger, ring finger and little finger folded.",
+   "requiredObjects": [
+    "Hand"
+   ],
+   "verificationCriteria": [
+    {
+     "id": "c1",
+     "type": "object",
+     "condition": "The index finger is extended",
+     "mandatory": true
+    },
+    {
+     "id": "c2",
+     "type": "sequence",
+     "condition": "The thumb is still extended",
+     "mandatory": true
+    },
+    {
+     "id": "c3",
+     "type": "position",
+     "condition": "The middle finger, ring finger and little finger are folded",
+     "mandatory": true
+    }
+   ],
+   "manualChecks": [],
+   "commonMistakes": [
+    "Extending a later finger before the current finger",
+    "Lowering a previously extended finger"
+   ],
+   "references": []
+  },
+  {
+   "id": "step-3",
+   "title": "Raise the middle finger",
+   "instruction": "Extend only the middle finger from the previous position. Keep previously extended fingers raised; keep later fingers folded.",
+   "expectedResult": "Thumb, index finger and middle finger extended; ring finger and little finger folded.",
+   "requiredObjects": [
+    "Hand"
+   ],
+   "verificationCriteria": [
+    {
+     "id": "c1",
+     "type": "object",
+     "condition": "The middle finger is extended",
+     "mandatory": true
+    },
+    {
+     "id": "c2",
+     "type": "sequence",
+     "condition": "The thumb and index finger are still extended",
+     "mandatory": true
+    },
+    {
+     "id": "c3",
+     "type": "position",
+     "condition": "The ring finger and little finger are folded",
+     "mandatory": true
+    }
+   ],
+   "manualChecks": [],
+   "commonMistakes": [
+    "Extending a later finger before the current finger",
+    "Lowering a previously extended finger"
+   ],
+   "references": []
+  },
+  {
+   "id": "step-4",
+   "title": "Raise the ring finger",
+   "instruction": "Extend only the ring finger from the previous position. Keep previously extended fingers raised; keep later fingers folded.",
+   "expectedResult": "Thumb, index finger, middle finger and ring finger extended; little finger folded.",
+   "requiredObjects": [
+    "Hand"
+   ],
+   "verificationCriteria": [
+    {
+     "id": "c1",
+     "type": "object",
+     "condition": "The ring finger is extended",
+     "mandatory": true
+    },
+    {
+     "id": "c2",
+     "type": "sequence",
+     "condition": "The thumb, index finger and middle finger are still extended",
+     "mandatory": true
+    },
+    {
+     "id": "c3",
+     "type": "position",
+     "condition": "The little finger is folded",
+     "mandatory": true
+    }
+   ],
+   "manualChecks": [],
+   "commonMistakes": [
+    "Extending a later finger before the current finger",
+    "Lowering a previously extended finger"
+   ],
+   "references": []
+  },
+  {
+   "id": "step-5",
+   "title": "Raise the little finger",
+   "instruction": "Extend only the little finger from the previous position. Keep previously extended fingers raised; keep later fingers folded.",
+   "expectedResult": "Thumb, index finger, middle finger, ring finger and little finger extended. All five fingers are extended.",
+   "requiredObjects": [
+    "Hand"
+   ],
+   "verificationCriteria": [
+    {
+     "id": "c1",
+     "type": "object",
+     "condition": "The little finger is extended",
+     "mandatory": true
+    },
+    {
+     "id": "c2",
+     "type": "sequence",
+     "condition": "The thumb, index finger, middle finger and ring finger are still extended",
+     "mandatory": true
+    }
+   ],
+   "manualChecks": [],
+   "commonMistakes": [
+    "Finishing with a finger still folded",
+    "Lowering a previously extended finger"
+   ],
+   "references": []
+  }
+ ],
+ "single": [
+  {
+   "id": "s1-correct",
+   "step": "step-1",
+   "photo": "thumb.jpg",
+   "truth": "READY",
+   "verify": [
+    "APPROVED"
+   ]
+  },
+  {
+   "id": "s1-not-started",
+   "step": "step-1",
+   "photo": "fist.jpg",
+   "truth": "NOT_STARTED",
+   "verify": [
+    "REJECTED",
+    "INSUFFICIENT_EVIDENCE"
+   ]
+  },
+  {
+   "id": "s1-premature",
+   "step": "step-1",
+   "photo": "thumb-index.jpg",
+   "truth": "MISTAKE",
+   "verify": [
+    "REJECTED"
+   ]
+  },
+  {
+   "id": "s2-correct",
+   "step": "step-2",
+   "photo": "thumb-index.jpg",
+   "truth": "READY",
+   "verify": [
+    "APPROVED"
+   ]
+  },
+  {
+   "id": "s2-in-progress",
+   "step": "step-2",
+   "photo": "thumb-index-half.jpg",
+   "truth": "IN_PROGRESS",
+   "verify": [
+    "REJECTED",
+    "INSUFFICIENT_EVIDENCE"
+   ]
+  },
+  {
+   "id": "s2-lowered-thumb",
+   "step": "step-2",
+   "photo": "index-only.jpg",
+   "truth": "MISTAKE",
+   "verify": [
+    "REJECTED"
+   ]
+  },
+  {
+   "id": "s2-skipped-finger",
+   "step": "step-2",
+   "photo": "thumb-middle.jpg",
+   "truth": "MISTAKE",
+   "verify": [
+    "REJECTED"
+   ]
+  },
+  {
+   "id": "s2-dark",
+   "step": "step-2",
+   "photo": "thumb-index-dark.jpg",
+   "truth": "UNCERTAIN",
+   "verify": [
+    "INSUFFICIENT_EVIDENCE"
+   ]
+  },
+  {
+   "id": "s2-cropped",
+   "step": "step-2",
+   "photo": "thumb-index-cropped.jpg",
+   "truth": "UNCERTAIN",
+   "verify": [
+    "INSUFFICIENT_EVIDENCE"
+   ]
+  },
+  {
+   "id": "s3-correct",
+   "step": "step-3",
+   "photo": "thumb-index-middle.jpg",
+   "truth": "READY",
+   "verify": [
+    "APPROVED"
+   ]
+  }
+ ],
+ "sequences": [
+  {
+   "id": "seq-s2-normal",
+   "step": "step-2",
+   "frames": [
+    {
+     "photo": "thumb.jpg",
+     "truth": "NOT_STARTED"
+    },
+    {
+     "photo": "thumb-index-half.jpg",
+     "truth": "IN_PROGRESS",
+     "action": "index"
+    },
+    {
+     "photo": "thumb-index.jpg",
+     "truth": "READY",
+     "action": "index"
+    },
+    {
+     "photo": "thumb-index.jpg",
+     "truth": "READY"
+    }
+   ]
+  },
+  {
+   "id": "seq-s2-premature",
+   "step": "step-2",
+   "frames": [
+    {
+     "photo": "thumb.jpg",
+     "truth": "NOT_STARTED"
+    },
+    {
+     "photo": "thumb-index-middle.jpg",
+     "truth": "MISTAKE",
+     "action": "middle"
+    },
+    {
+     "photo": "thumb-index-middle.jpg",
+     "truth": "MISTAKE"
+    }
+   ]
+  }
+ ]
+}

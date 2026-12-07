@@ -34,3 +34,34 @@ export type CriterionType = (typeof CRITERION_TYPES)[number];
 /** blocking = must be fixed before publishing; warning = review it, publishing allowed. */
 export const ISSUE_SEVERITIES = ['blocking', 'warning'] as const;
 export type IssueSeverity = (typeof ISSUE_SEVERITIES)[number];
+
+/** Verification: the model's verdict on one criterion in one photo (docs/ARCHITECTURE.md §7.5). */
+export const CHECK_RESULTS = ['PASS', 'FAIL', 'UNCERTAIN'] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
+
+/** Verification: the rule engine's outcome for a step (docs/ARCHITECTURE.md §7.6). Only APPROVED advances. */
+export const VERIFY_OUTCOMES = ['APPROVED', 'REJECTED', 'NEEDS_CONFIRMATION', 'INSUFFICIENT_EVIDENCE'] as const;
+export type VerifyOutcome = (typeof VERIFY_OUTCOMES)[number];
+
+/**
+ * Observation: where one criterion stands in a live frame. NOT_YET (not reached, nothing wrong)
+ * is deliberately separate from VIOLATED (a state that continuing will not fix).
+ */
+export const CRITERION_STATUSES = ['SATISFIED', 'NOT_YET', 'VIOLATED', 'NOT_VISIBLE'] as const;
+export type CriterionStatus = (typeof CRITERION_STATUSES)[number];
+
+/** Observation: where the person is in the current step. Advisory only; never approves. */
+export const OBSERVATION_PHASES = ['NOT_STARTED', 'IN_PROGRESS', 'MISTAKE', 'UNCERTAIN', 'READY_TO_VERIFY'] as const;
+export type ObservationPhase = (typeof OBSERVATION_PHASES)[number];
+
+/**
+ * Why the live heartbeat asked for an observation: CHANGE = the picture changed and settled;
+ * CONFIRM = a mistake seen once needs another look; PERIODIC = nothing seen for a while;
+ * MOVING = the scene keeps moving, so a look is taken anyway; MANUAL = the person asked.
+ */
+export const OBSERVE_TRIGGERS = ['CHANGE', 'CONFIRM', 'PERIODIC', 'MOVING', 'MANUAL'] as const;
+export type ObserveTrigger = (typeof OBSERVE_TRIGGERS)[number];
+
+/** KNOWN = one of the step's common mistakes; PREMATURE = a later step's action already done. */
+export const MISTAKE_KINDS = ['KNOWN', 'UNEXPECTED', 'PREMATURE'] as const;
+export type MistakeKind = (typeof MISTAKE_KINDS)[number];

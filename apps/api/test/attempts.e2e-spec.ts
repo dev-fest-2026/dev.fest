@@ -72,7 +72,7 @@ describe('Attempts and step proof (e2e)', () => {
     expect(mine.body).toHaveLength(1);
   });
 
-  it('accepts proof per step, allows a retake while pending, and advances the current step', async () => {
+  it('accepts proof per step and allows a retake while pending; proof alone does not advance', async () => {
     const task = await publishedTask(2);
     const [s1, s2] = task.steps;
     const start = await http().post('/api/attempts').set('Cookie', internCookie).send({ taskId: task.id }).expect(201);
@@ -80,7 +80,7 @@ describe('Attempts and step proof (e2e)', () => {
 
     const photo = await upload(internCookie);
     const after1 = await http().post(`${base}/steps/${s1!.id}/submission`).set('Cookie', internCookie).send({ mediaId: photo.id }).expect(201);
-    expect(after1.body).toMatchObject({ currentStepId: s2!.id });
+    expect(after1.body).toMatchObject({ currentStepId: s1!.id });
     expect((after1.body as Attempt).submissions).toEqual([
       expect.objectContaining({ stepId: s1!.id, status: 'pending', media: expect.objectContaining({ id: photo.id }) }),
     ]);
@@ -99,7 +99,8 @@ describe('Attempts and step proof (e2e)', () => {
       .set('Cookie', internCookie)
       .send({ mediaId: (await upload(internCookie)).id })
       .expect(201);
-    expect(last.body).toMatchObject({ currentStepId: null });
+    // pending proof is not approval: the current step stays until verification approves it
+    expect(last.body).toMatchObject({ currentStepId: s1!.id, status: 'in_progress' });
     expect((last.body as Attempt).submissions).toHaveLength(2);
 
     // staff can read it; the intern's proof file is visible to staff
@@ -152,7 +153,7 @@ describe('Attempts and step proof (e2e)', () => {
     expect(during.steps.map((s) => s.title)).toEqual(['Step 1', 'Step 2']);
     expect(during.submissions.map((s) => s.stepId)).toEqual([s1!.id]);
     const context = (await http().get(`${base}/context`).set('Cookie', internCookie).expect(200)).body;
-    expect(context).toMatchObject({ taskVersion: 1, stepCount: 2, step: { id: s2!.id, title: 'Step 2' } });
+    expect(context).toMatchObject({ taskVersion: 1, stepCount: 2, step: { id: s1!.id, title: 'Step 1' }, nextStep: { id: s2!.id } });
     await http().post(`${base}/steps/${s3.id}/submission`).set('Cookie', internCookie)
       .send({ mediaId: (await upload(internCookie)).id }).expect(404);
     await http().post('/api/attempts').set('Cookie', otherCookie).send({ taskId: task.id }).expect(404);
@@ -166,7 +167,7 @@ describe('Attempts and step proof (e2e)', () => {
 
     const after = (await http().post(`${base}/steps/${s2!.id}/submission`).set('Cookie', internCookie)
       .send({ mediaId: (await upload(internCookie)).id }).expect(201)).body as Attempt;
-    expect(after).toMatchObject({ taskVersion: 1, currentStepId: null });
+    expect(after).toMatchObject({ taskVersion: 1, currentStepId: s1!.id });
     expect(after.steps.map((s) => s.title)).toEqual(['Step 1', 'Step 2']);
     expect(after.submissions).toHaveLength(2);
   });

@@ -14,5 +14,6 @@ import { TaskVersion } from '../tasks/task-version.entity.js';
   imports: [TypeOrmModule.forFeature([Attempt, StepSubmission, Task, TaskVersion, StepMedia, MediaAsset])],
   controllers: [AttemptsController],
   providers: [AttemptsService],
+  exports: [AttemptsService],
 })
 export class AttemptsModule {}

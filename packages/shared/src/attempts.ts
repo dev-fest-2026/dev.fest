@@ -39,7 +39,7 @@ export const attemptSchema = z.object({
   /** The steps of that version, in order. */
   steps: z.array(taskStepSchema),
   status: z.enum(ATTEMPT_STATUSES),
-  /** The first step still needing proof; null once every step has a pending or approved submission. */
+  /** The first step not approved yet; null once every step is approved (then the attempt is completed). */
   currentStepId: z.uuid().nullable(),
   startedAt: z.iso.datetime(),
   completedAt: z.iso.datetime().nullable(),
@@ -64,11 +64,17 @@ export const stepContextSchema = z.object({
   previousStep: z
     .object({ id: z.uuid(), position: z.number().int(), title: z.string(), expectedResult: z.string().nullable() })
     .nullable(),
+  /** The next step, so observation can tell a premature action from work on this step. */
+  nextStep: z
+    .object({ id: z.uuid(), position: z.number().int(), title: z.string(), instruction: z.string() })
+    .nullable(),
   /**
    * The current step's manual checks with ids (m1, m2… by position). Stable because the version
    * never changes: the verifier records the person's confirmation per id.
    */
   manualChecks: z.array(z.object({ id: z.string().regex(/^m\d+$/), text: z.string() })),
+  /** The current step's common mistakes with ids (x1, x2… by position), so observation can name one. */
+  commonMistakes: z.array(z.object({ id: z.string().regex(/^x\d+$/), text: z.string() })),
   /**
    * The manual page the current step comes from. The API can load it as a one-page PDF
    * (MediaService.pagePdf) to show the model the real source. null without a manual or page.

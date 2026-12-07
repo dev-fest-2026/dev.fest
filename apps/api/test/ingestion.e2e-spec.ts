@@ -269,10 +269,17 @@ describe('Knowledge ingestion (e2e)', () => {
     const page = await PDFDocument.load(await app.get(MediaService).pagePdf(manual.id, 1));
     expect(page.getPageCount()).toBe(1);
 
-    // after proof for step 1, step 2's manual checks come with ids for the verifier
+    // once step 1 is verified, step 2's manual checks come with ids for the verifier
     const proof = (await uploadAs(internCookie, makePng(640, 480), 'proof.png').expect(201)).body as MediaAsset;
     await http().post(`/api/attempts/${attempt.body.id}/steps/${ctx.step!.id}/submission`).set('Cookie', internCookie)
       .send({ mediaId: proof.id }).expect(201);
+    gemini.next = {
+      checks: ctx.step!.verificationCriteria.map((c) => ({ criterionId: c.id, result: 'PASS', evidence: 'visible', confidence: 0.9 })),
+      correctiveInstruction: null,
+    } as unknown as WorkflowDraft;
+    await http().post(`/api/attempts/${attempt.body.id}/verify`).set('Cookie', internCookie)
+      .send({ stepId: ctx.step!.id }).expect(200);
+    gemini.next = DRAFT;
     const next = (await http().get(`/api/attempts/${attempt.body.id}/context`).set('Cookie', internCookie).expect(200))
       .body as StepContext;
     expect(next).toMatchObject({
