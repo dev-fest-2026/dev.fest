@@ -17,7 +17,7 @@ import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import type { Attempt, MediaAsset, Submission, TaskDetail, TaskStep } from '@guidelens/shared';
+import type { Attempt, MediaAsset, Submission, TaskStep } from '@guidelens/shared';
 import { AuthGate } from '@/components/AuthGate';
 import { CameraDialog, type CaptureMode } from '@/components/camera/CameraDialog';
 import { MediaTile } from '@/components/media/MediaTile';
@@ -48,13 +48,18 @@ function TaskRun() {
   const attempts = useMyAttempts(id);
   const start = useStartAttempt();
 
-  if (task.isPending || attempts.isPending) {
+  if (attempts.isPending || (task.isPending && !inProgress(attempts.data, id))) {
     return (
       <Box sx={{ display: 'grid', placeItems: 'center', py: 8 }}>
         <CircularProgress aria-label="Loading task" />
       </Box>
     );
   }
+  // An attempt runs on its own pinned version, so it keeps working if the task is unpublished.
+  // key: a new attempt starts again from its current step.
+  const attempt = inProgress(attempts.data, id);
+  if (attempt) return <Steps key={attempt.id} attempt={attempt} />;
+
   const loadError = task.error ?? attempts.error;
   if (loadError) {
     const notFound = loadError instanceof ApiError && loadError.status === 404;
@@ -77,43 +82,38 @@ function TaskRun() {
     );
   }
 
-  const attempt = inProgress(attempts.data, id);
-  if (!attempt) {
-    return (
-      <>
-        <PageHeader before={backLink} title={task.data!.title} />
-        <Stack spacing={2}>
-          {task.data!.description && <Typography>{task.data!.description}</Typography>}
-          <Typography color="text.secondary">
-            {task.data!.steps.length} steps. For each step, take a photo or a short video to show it’s done. Your
-            instructor checks it.
-          </Typography>
-          {start.error && <Alert severity="error">{start.error.message}</Alert>}
-          <Button
-            variant="contained"
-            size="large"
-            onClick={() => start.mutate(id)}
-            disabled={start.isPending}
-            startIcon={start.isPending ? <CircularProgress size={16} color="inherit" /> : undefined}
-          >
-            Start task
-          </Button>
-        </Stack>
-      </>
-    );
-  }
-
-  // key: a new attempt starts again from its current step.
-  return <Steps key={attempt.id} task={task.data!} attempt={attempt} />;
+  return (
+    <>
+      <PageHeader before={backLink} title={task.data!.title} />
+      <Stack spacing={2}>
+        {task.data!.description && <Typography>{task.data!.description}</Typography>}
+        <Typography color="text.secondary">
+          {task.data!.steps.length} steps. For each step, take a photo or a short video to show it’s done. Your
+          instructor checks it.
+        </Typography>
+        {start.error && <Alert severity="error">{start.error.message}</Alert>}
+        <Button
+          variant="contained"
+          size="large"
+          onClick={() => start.mutate(id)}
+          disabled={start.isPending}
+          startIcon={start.isPending ? <CircularProgress size={16} color="inherit" /> : undefined}
+        >
+          Start task
+        </Button>
+      </Stack>
+    </>
+  );
 }
 
-function Steps({ task, attempt }: { task: TaskDetail; attempt: Attempt }) {
+function Steps({ attempt }: { attempt: Attempt }) {
   const submit = useSubmitStep(attempt.id);
-  const firstOpen = Math.max(0, task.steps.findIndex((s) => s.id === attempt.currentStepId));
-  const [index, setIndex] = useState(attempt.currentStepId ? firstOpen : task.steps.length - 1);
+  const steps = attempt.steps;
+  const firstOpen = Math.max(0, steps.findIndex((s) => s.id === attempt.currentStepId));
+  const [index, setIndex] = useState(attempt.currentStepId ? firstOpen : steps.length - 1);
   const [camera, setCamera] = useState<CaptureMode | null>(null);
 
-  const step = task.steps[index]!;
+  const step = steps[index]!;
   const submission = attempt.submissions.find((s) => s.stepId === step.id);
   const sent = sentCount(attempt);
   const allSent = attempt.currentStepId === null;
@@ -121,18 +121,18 @@ function Steps({ task, attempt }: { task: TaskDetail; attempt: Attempt }) {
   async function useFile(file: File, onProgress: (fraction: number) => void) {
     const asset = await withRetry(() => uploadFile<MediaAsset>('/media', file, onProgress));
     const updated = await submit.mutateAsync({ stepId: step.id, mediaId: asset.id });
-    const next = task.steps.findIndex((s) => s.id === updated.currentStepId);
+    const next = steps.findIndex((s) => s.id === updated.currentStepId);
     if (next >= 0) setIndex(next);
   }
 
   return (
     <>
-      <PageHeader before={backLink} title={task.title} />
+      <PageHeader before={backLink} title={attempt.taskTitle} />
       <Stack spacing={3}>
         <Box>
           <Stack direction="row" sx={{ justifyContent: 'space-between', mb: 1 }}>
             <Typography variant="body2">
-              Step {index + 1} of {task.steps.length}
+              Step {index + 1} of {steps.length}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {sent} sent
@@ -140,8 +140,8 @@ function Steps({ task, attempt }: { task: TaskDetail; attempt: Attempt }) {
           </Stack>
           <LinearProgress
             variant="determinate"
-            value={(sent / task.steps.length) * 100}
-            aria-label={`${sent} of ${task.steps.length} steps sent`}
+            value={(sent / steps.length) * 100}
+            aria-label={`${sent} of ${steps.length} steps sent`}
           />
         </Box>
 
@@ -158,7 +158,7 @@ function Steps({ task, attempt }: { task: TaskDetail; attempt: Attempt }) {
           <Button startIcon={<NavigateBefore />} disabled={index === 0} onClick={() => setIndex(index - 1)}>
             Previous step
           </Button>
-          <Button endIcon={<NavigateNext />} disabled={index === task.steps.length - 1} onClick={() => setIndex(index + 1)}>
+          <Button endIcon={<NavigateNext />} disabled={index === steps.length - 1} onClick={() => setIndex(index + 1)}>
             Next step
           </Button>
         </Stack>

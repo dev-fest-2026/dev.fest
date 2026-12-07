@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ATTEMPT_STATUSES, SUBMISSION_STATUSES } from './enums.js';
 import { mediaAssetSchema } from './media.js';
+import { taskStepSchema } from './tasks.js';
 
 export const startAttemptSchema = z.object({
   taskId: z.uuid(),
@@ -33,6 +34,10 @@ export const attemptSchema = z.object({
   id: z.uuid(),
   taskId: z.uuid(),
   taskTitle: z.string(),
+  /** The published version this attempt is pinned to: its steps never change mid-run. */
+  taskVersion: z.number().int(),
+  /** The steps of that version, in order. */
+  steps: z.array(taskStepSchema),
   status: z.enum(ATTEMPT_STATUSES),
   /** The first step still needing proof; null once every step has a pending or approved submission. */
   currentStepId: z.uuid().nullable(),
@@ -42,3 +47,32 @@ export const attemptSchema = z.object({
   submissions: z.array(submissionSchema),
 });
 export type Attempt = z.infer<typeof attemptSchema>;
+
+/**
+ * What the guidance and verification modules need for the step the user is on: the approved
+ * step (criteria, mistakes, reference media) and the previous step's result for sequence checks.
+ * Retrieved by id, never by similarity (docs/ARCHITECTURE.md §7.3).
+ */
+export const stepContextSchema = z.object({
+  attemptId: z.uuid(),
+  taskId: z.uuid(),
+  taskTitle: z.string(),
+  taskVersion: z.number().int(),
+  stepCount: z.number().int(),
+  /** null once every step has proof. */
+  step: taskStepSchema.nullable(),
+  previousStep: z
+    .object({ id: z.uuid(), position: z.number().int(), title: z.string(), expectedResult: z.string().nullable() })
+    .nullable(),
+  /**
+   * The current step's manual checks with ids (m1, m2… by position). Stable because the version
+   * never changes: the verifier records the person's confirmation per id.
+   */
+  manualChecks: z.array(z.object({ id: z.string().regex(/^m\d+$/), text: z.string() })),
+  /**
+   * The manual page the current step comes from. The API can load it as a one-page PDF
+   * (MediaService.pagePdf) to show the model the real source. null without a manual or page.
+   */
+  sourcePage: z.object({ mediaId: z.uuid(), page: z.number().int().min(1) }).nullable(),
+});
+export type StepContext = z.infer<typeof stepContextSchema>;

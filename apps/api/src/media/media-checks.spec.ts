@@ -1,5 +1,5 @@
 import { MEDIA_LIMITS } from '@guidelens/shared';
-import { detectVideoType, evaluateMedia, type MediaFacts } from './media-checks.js';
+import { detectExtraType, detectVideoType, evaluateMedia, type MediaFacts } from './media-checks.js';
 
 const image: MediaFacts = {
   kind: 'image',
@@ -70,5 +70,37 @@ describe('detectVideoType', () => {
 
   it('returns undefined for anything else', () => {
     expect(detectVideoType(Buffer.from('hello world, not a video'))).toBeUndefined();
+  });
+});
+
+describe('PDF manuals', () => {
+  const pdf: MediaFacts = {
+    kind: 'pdf',
+    contentType: 'application/pdf',
+    sizeBytes: 2_000_000,
+    width: null,
+    height: null,
+    durationSeconds: null,
+    pageCount: 8,
+    readable: true,
+  };
+
+  it('passes a normal manual with the page check instead of picture size', () => {
+    expect(failed(pdf)).toEqual([]);
+    expect(evaluateMedia(pdf).map((c) => c.id)).toEqual(['file-type', 'max-size', 'readable', 'max-pages']);
+  });
+
+  it('rejects too many pages, an unreadable page count, or an oversized file', () => {
+    expect(failed({ ...pdf, pageCount: MEDIA_LIMITS.pdf.maxPages + 1 })).toEqual(['max-pages']);
+    expect(failed({ ...pdf, pageCount: null, readable: false })).toEqual(['readable', 'max-pages']);
+    expect(failed({ ...pdf, sizeBytes: MEDIA_LIMITS.pdf.maxBytes + 1 })).toEqual(['max-size']);
+  });
+
+  it('detects a PDF from its bytes, and still detects videos', () => {
+    expect(detectExtraType(Buffer.from('%PDF-1.7\n%âãÏÓ', 'latin1'))).toBe('application/pdf');
+    expect(detectExtraType(Buffer.from('not a pdf at all'))).toBeUndefined();
+    const mp4 = Buffer.alloc(16);
+    mp4.write('ftypisom', 4, 'latin1');
+    expect(detectExtraType(mp4)).toBe('video/mp4');
   });
 });

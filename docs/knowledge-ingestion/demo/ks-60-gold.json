@@ -1,0 +1,31 @@
+{
+  "about": "Hand-written ground truth for the KS-60 demo manuals (ks-60-shelf-text.pdf and ks-60-shelf-diagram.pdf: same procedure and page layout). Written from the manual, not from model output. Used by apps/api/scripts/eval-ingestion.mjs. Patterns are case-insensitive regular expressions matched against the generated workflow; they approximate a human check, which is still needed before publishing.",
+  "pageCount": 4,
+  "pages": {
+    "1": "Parts list, fittings, tools, two-person and no-hammer icons, wall fixings not included (no procedure)",
+    "2": "Step 1: dowels and cam bolts into side panel A, both panels",
+    "3": "Step 2: shelf boards B, cam locks facing down, half turn clockwise",
+    "4": "Step 3: back rail C, wall brackets, wall mounting, level, load limits"
+  },
+  "expectedSteps": { "min": 3, "max": 10 },
+  "facts": [
+    { "id": "dowels", "kind": "quantity", "page": 2, "text": "4 dowels per side panel (8 in total)", "pattern": "\\b(4|four|8|eight)\\b[^.]{0,40}dowel|dowel[^.]{0,30}\\b(4|four|8|eight)\\b" },
+    { "id": "cam-bolts", "kind": "quantity", "page": 2, "text": "2 cam bolts per side panel (4 in total)", "pattern": "\\b(2|two|4|four)\\b[^.]{0,30}(cam )?bolt|cam bolts?[^.]{0,30}\\b(2|two|4|four)\\b" },
+    { "id": "both-panels", "kind": "action", "page": 2, "text": "Repeat for the second side panel", "pattern": "\\b(both|each|second|two|other)\\b[^.]{0,15}(side )?panels?|repeat" },
+    { "id": "no-hammer", "kind": "warning", "page": 2, "text": "Do not hammer the dowels", "pattern": "hammer" },
+    { "id": "holes-down", "kind": "action", "page": 3, "text": "Cam lock holes on the shelves face down", "pattern": "\\b(down|downward|underside|bottom)\\b" },
+    { "id": "cam-locks", "kind": "quantity", "page": 3, "text": "4 cam locks", "pattern": "\\b(4|four)\\b[^.]{0,30}cam lock|cam locks?[^.]{0,30}\\b(4|four)\\b" },
+    { "id": "half-turn", "kind": "action", "page": 3, "text": "Turn each cam lock clockwise half a turn", "pattern": "half[- ]?(a )?turn|1/2|180" },
+    { "id": "cam-arrow", "kind": "action", "page": 3, "text": "Cam lock arrow points towards the cam bolt", "pattern": "arrow|point(ing|s)? (towards|at|to)" },
+    { "id": "rail-screws", "kind": "quantity", "page": 4, "text": "Back rail fixed with 2 screws each side (4 in total)", "pattern": "\\b(4|four|2|two)\\b[^.]{0,30}screws?" },
+    { "id": "brackets", "kind": "quantity", "page": 4, "text": "2 wall brackets on the back rail", "pattern": "\\b(2|two)\\b[^.]{0,25}brackets?|brackets?[^.]{0,25}\\b(2|two)\\b" },
+    { "id": "level", "kind": "manualCheck", "page": 4, "text": "Shelves horizontal, checked with a spirit level", "pattern": "level" },
+    { "id": "fixings-25kg", "kind": "warning", "page": 4, "text": "Wall fixings rated for 25 kg", "pattern": "25\\s?kg" },
+    { "id": "shelf-10kg", "kind": "warning", "page": 4, "text": "Maximum 10 kg per shelf", "pattern": "10\\s?kg" },
+    { "id": "two-people", "kind": "warning", "page": null, "text": "Two people for wall mounting", "pattern": "\\b(two|2)\\s*(people|persons|adults)|second person|helper" },
+    { "id": "ph2", "kind": "tool", "page": null, "text": "Phillips PH2 screwdriver", "pattern": "ph2|phillips|cross[- ]head" },
+    { "id": "drill-6mm", "kind": "tool", "page": null, "text": "Drill with 6 mm bit", "pattern": "6\\s?mm" },
+    { "id": "fixings-unknown", "kind": "unknown", "page": null, "in": "unknowns", "text": "Wall fixings are not included: which ones to use is not stated", "pattern": "fixing|wall plug|anchor|screw.*wall" }
+  ],
+  "notInManual": "\\bglue|\\bnails?\\b|allen|hex key|torx|clamp|sandpaper|wood filler"
+}

@@ -17,11 +17,18 @@ export const MEDIA_LIMITS = {
     minWidth: 320,
     minHeight: 240,
   },
+  /** Source manuals. Sent to Gemini inline, so kept well under its ~20 MB request limit. */
+  pdf: {
+    maxBytes: 10 * MB,
+    contentTypes: ['application/pdf'],
+    maxPages: 30,
+  },
 } as const satisfies Record<MediaKind, unknown>;
 
 export function mediaKindForContentType(contentType: string): MediaKind | null {
   const base = contentType.split(';')[0]!.trim().toLowerCase();
   if ((MEDIA_LIMITS.image.contentTypes as readonly string[]).includes(base)) return 'image';
   if ((MEDIA_LIMITS.video.contentTypes as readonly string[]).includes(base)) return 'video';
+  if ((MEDIA_LIMITS.pdf.contentTypes as readonly string[]).includes(base)) return 'pdf';
   return null;
 }

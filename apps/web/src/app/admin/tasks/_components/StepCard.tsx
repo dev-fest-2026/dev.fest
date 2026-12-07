@@ -18,7 +18,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { MediaTile } from '@/components/media/MediaTile';
 import { MediaUploader } from '@/components/media/MediaUploader';
 import { useTaskActions } from '@/lib/tasks';
-import { StepFields, toStepInput, type StepErrors, type StepValues } from './StepFields';
+import { sameValues, StepFields, toStepInput, valuesOf, type StepErrors, type StepValues } from './StepFields';
 
 interface StepCardProps {
   taskId: string;
@@ -26,15 +26,10 @@ interface StepCardProps {
   /** All step ids in order, for moving this one. */
   order: string[];
   locked: boolean;
+  manualUrlAt?: (page: number) => string | null;
 }
 
-const valuesOf = (step: TaskStep): StepValues => ({
-  title: step.title,
-  instruction: step.instruction,
-  expectedResult: step.expectedResult ?? '',
-});
-
-export function StepCard({ taskId, step, order, locked }: StepCardProps) {
+export function StepCard({ taskId, step, order, locked, manualUrlAt }: StepCardProps) {
   const actions = useTaskActions(taskId);
   const [values, setValues] = useState<StepValues>(() => valuesOf(step));
   const [errors, setErrors] = useState<StepErrors>({});
@@ -42,7 +37,7 @@ export function StepCard({ taskId, step, order, locked }: StepCardProps) {
   const [removingId, setRemovingId] = useState<string | null>(null);
 
   const saved = valuesOf(step);
-  const dirty = (Object.keys(saved) as Array<keyof StepValues>).some((k) => saved[k] !== values[k]);
+  const dirty = !sameValues(saved, values);
   const index = order.indexOf(step.id);
 
   const error =
@@ -103,7 +98,13 @@ export function StepCard({ taskId, step, order, locked }: StepCardProps) {
 
       <Stack spacing={2}>
         {error && <Alert severity="error">{error.message}</Alert>}
-        <StepFields values={values} errors={errors} onChange={setValues} disabled={locked || actions.updateStep.isPending} />
+        <StepFields
+          values={values}
+          errors={errors}
+          onChange={setValues}
+          disabled={locked || actions.updateStep.isPending}
+          manualUrlAt={manualUrlAt}
+        />
         {!locked && (
           <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
             <Button disabled={!dirty || actions.updateStep.isPending} onClick={() => { setValues(saved); setErrors({}); }}>

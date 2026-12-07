@@ -18,7 +18,7 @@ import {
 import { numericTransformer } from '../database/transformers.js';
 import { User } from '../users/user.entity.js';
 
-/** Any uploaded image or video: instructor reference media and intern evidence alike. */
+/** Any uploaded file: reference media, intern evidence (images/videos) and source manuals (PDFs). */
 @Entity({ name: 'media_assets' })
 export class MediaAsset {
   @PrimaryGeneratedColumn('uuid')
@@ -67,6 +67,10 @@ export class MediaAsset {
     transformer: numericTransformer,
   })
   durationSeconds: number | null;
+
+  /** PDFs only. */
+  @Column({ name: 'page_count', type: 'int', nullable: true })
+  pageCount: number | null;
 
   @Column({ name: 'checksum_sha256', type: 'char', length: 64, nullable: true })
   checksumSha256: string | null;

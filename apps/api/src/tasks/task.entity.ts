@@ -1,4 +1,4 @@
-import { TASK_STATUSES, type TaskStatus } from '@guidelens/shared';
+import { TASK_STATUSES, type IngestionState, type TaskStatus } from '@guidelens/shared';
 import {
   Column,
   CreateDateColumn,
@@ -11,6 +11,7 @@ import {
   UpdateDateColumn,
   type Relation,
 } from 'typeorm';
+import { MediaAsset } from '../media/media-asset.entity.js';
 import { User } from '../users/user.entity.js';
 import { TaskStep } from './task-step.entity.js';
 
@@ -39,6 +40,18 @@ export class Task {
 
   @Column({ name: 'published_at', type: 'timestamptz', nullable: true })
   publishedAt: Date | null;
+
+  /** The PDF manual the steps were generated from. A used manual can't be deleted. */
+  @Column({ name: 'source_media_id', type: 'uuid', nullable: true })
+  sourceMediaId: string | null;
+
+  @ManyToOne(() => MediaAsset, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'source_media_id' })
+  sourceMedia?: Relation<MediaAsset> | null;
+
+  /** Last manual → workflow generation (status, error, provenance). null = never generated. */
+  @Column({ type: 'jsonb', nullable: true })
+  ingestion: IngestionState | null;
 
   @OneToMany(() => TaskStep, (step) => step.task)
   steps?: Relation<TaskStep[]>;

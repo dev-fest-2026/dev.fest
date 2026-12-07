@@ -4,11 +4,13 @@ import type { MediaKind } from '@guidelens/shared';
 import type { StorageDisk } from '@nestjs/storage';
 import { imageSize } from 'image-size';
 import mediaInfoFactory, { type MediaInfo } from 'mediainfo.js';
+import { PDFDocument } from 'pdf-lib';
 
 export interface ProbeResult {
   width: number | null;
   height: number | null;
   durationSeconds: number | null;
+  pageCount: number | null;
   readable: boolean;
   checksumSha256: string;
 }
@@ -23,10 +25,14 @@ export class MediaProbeService implements OnModuleDestroy {
 
   async probe(disk: StorageDisk, key: string, kind: MediaKind, sizeBytes: number): Promise<ProbeResult> {
     const [facts, checksumSha256] = await Promise.all([
-      kind === 'image' ? this.probeImage(disk, key) : this.enqueueVideo(disk, key, sizeBytes),
+      kind === 'image'
+        ? this.probeImage(disk, key)
+        : kind === 'pdf'
+          ? this.probePdf(disk, key, sizeBytes)
+          : this.enqueueVideo(disk, key, sizeBytes),
       this.checksum(disk, key),
     ]);
-    return { ...facts, checksumSha256 };
+    return { pageCount: null, ...facts, checksumSha256 };
   }
 
   private async probeImage(disk: StorageDisk, key: string) {
@@ -38,6 +44,22 @@ export class MediaProbeService implements OnModuleDestroy {
     } catch (error) {
       this.logger.warn(`Could not read image ${key}: ${String(error)}`);
       return { width: null, height: null, durationSeconds: null, readable: false };
+    }
+  }
+
+  /** Parses the whole PDF (size is capped at 10 MB) to prove it opens and count its pages. */
+  private async probePdf(disk: StorageDisk, key: string, sizeBytes: number) {
+    const none = { width: null, height: null, durationSeconds: null };
+    try {
+      const doc = await PDFDocument.load(await this.readRange(disk, key, 0, sizeBytes), {
+        ignoreEncryption: true,
+        updateMetadata: false,
+      });
+      if (doc.isEncrypted) return { ...none, pageCount: null, readable: false };
+      return { ...none, pageCount: doc.getPageCount(), readable: true };
+    } catch (error) {
+      this.logger.warn(`Could not read PDF ${key}: ${String(error)}`);
+      return { ...none, pageCount: null, readable: false };
     }
   }
 
