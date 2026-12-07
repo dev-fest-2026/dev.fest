@@ -7,7 +7,7 @@
 | Area | What works |
 |---|---|
 | Upload | PDF manuals with checks (type, size, page count) |
-| Generation | Gemini structured output. Model `gemini-3.5-flash`, backup `gemini-3.5-flash-lite` on overload/timeout, 240 s timeout, PDF sent inline, prompt `ingest-v2`. Drafts written by the backup model are flagged **Expert review needed**. |
+| Generation | Gemini structured output. Model `gemini-3.5-flash`, backup `gemini-3.5-flash-lite` on overload/timeout, 240 s timeout, PDF sent inline, prompt `ingest-v3`. Drafts written by the backup model are flagged **Expert review needed**. |
 | Review | Draft editing (criteria, manual checks, common mistakes, manual page links); workflow lint blocks publishing a broken workflow |
 | Versions | Publishing saves an immutable version (v1, v2, …). Attempts are pinned to the version they started on, so editing a task never changes a run in progress. |
 | Retrieval | `GET /api/attempts/:id/context`: the pinned current step, its criteria and reference media, for the guidance and verification modules |
@@ -19,7 +19,7 @@
 | # | Item | Notes |
 |---|---|---|
 | 1 | Test `gemini-3.5-flash` on real manuals | So far only flash-lite has been run on real furniture manuals: steps, pages and parts were right; criteria were vague and some counts were missed. |
-| 2 | Prompt fix | The same item sometimes appears in both `manualChecks` and `commonMistakes`. |
+| 2 | Duplicate rule in two lists | The same rule can appear as a manual check and, reworded as its opposite, as a common mistake. Prompt `ingest-v3` forbids it and exact duplicates are removed in code, but flash-lite still did it once on a real manual; `gemini-3.5-flash` is untested on v3 (quota). Option: a lint warning for the reviewer. |
 | 3 | Step progression decision | `nextStepId()` moves the intern on while their proof is still **pending** review. The shared schema says this is intended; needs a team decision. |
 | 4 | Duplicate upload detection | SHA-256 per user + task (action guide A2). Planned last. |
 

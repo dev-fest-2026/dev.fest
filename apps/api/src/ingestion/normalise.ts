@@ -23,6 +23,11 @@ const MAX_CRITERIA = 15;
 
 const clip = (text: string, max: number) => text.trim().slice(0, max);
 const list = (items: string[]) => cleanList(items.map((i) => clip(i, 300))).slice(0, MAX_LIST);
+/** Drops items that also appear (same text, any case) in `other`: one rule, one list. */
+const withoutAny = (items: string[], other: string[]) => {
+  const seen = new Set(other.map((o) => o.trim().toLowerCase()));
+  return items.filter((i) => !seen.has(i.toLowerCase()));
+};
 
 /**
  * Turns the model's draft into canonical steps: the API assigns ids, criterion ids and
@@ -61,7 +66,7 @@ export function normaliseDraft(draft: WorkflowDraft): NormalisedWorkflow {
           .map((c) => ({ type: c.type, condition: clip(c.condition, 500), mandatory: c.mandatory })),
       ),
       manualChecks: list(s.manualChecks),
-      commonMistakes: list(s.commonMistakes),
+      commonMistakes: withoutAny(list(s.commonMistakes), s.manualChecks),
       referencePage: s.referencePage !== null && s.referencePage >= 1 ? s.referencePage : null,
       dependsOn: [...new Set(dependsOn)],
     };

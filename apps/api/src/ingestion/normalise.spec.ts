@@ -32,6 +32,14 @@ describe('normaliseDraft', () => {
     expect(steps[0]!.requiredObjects).toEqual(['Panel A', 'Panel B']);
   });
 
+  it('keeps a rule in manualChecks only when the model repeats it in commonMistakes', () => {
+    const { steps } = normaliseDraft(
+      draft([draftStep({ manualChecks: ['Cams are tight'], commonMistakes: [' cams are TIGHT ', 'Panel B upside down'] })]),
+    );
+    expect(steps[0]!.manualChecks).toEqual(['Cams are tight']);
+    expect(steps[0]!.commonMistakes).toEqual(['Panel B upside down']);
+  });
+
   it('defaults a dependency to the previous step and maps step numbers to ids', () => {
     const { steps } = normaliseDraft(draft([draftStep(), draftStep(), draftStep({ dependsOnSteps: [1] })]));
     expect(steps[0]!.dependsOn).toEqual([]);
