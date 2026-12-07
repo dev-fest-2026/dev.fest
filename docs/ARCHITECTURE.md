@@ -507,9 +507,9 @@ Explicitly **not** used: vector DB, Document AI, BigQuery, Pub/Sub/queues, Redis
 | Ingestion (PDF → workflow) | — | — | ✔ |
 | Gemini gateway | ✔ | — | — |
 | Verification judge + rule engine | ✔ ("Check my step", manual confirmations) | tune on photo set | — |
-| Observation (prompt, `decide()`, contract) | ✔ `POST /attempts/:id/observe`, hybrid heartbeat in the intern task page (change, confirm, periodic with back-off, moving), request budget (`GEMINI_CALL_BUDGET`) | live finger test (docs/visual-perception/LIVE-TEST.md) | overlays beyond boxes, voice |
-| Heartbeat / overlays | — | — | ✔ |
-| Voice adapter (Live + fallback) | — | — | ✔ |
+| Observation (prompt, `decide()`, contract) | ✔ `POST /attempts/:id/observe`, request budget (`GEMINI_CALL_BUDGET`) | live finger test (docs/visual-perception/LIVE-TEST.md) | — |
+| Heartbeat / overlays | ✔ `apps/web/src/components/live/heartbeat.ts` (hybrid triggers, single flight, generations, error back-off, pause on check/speech/hidden tab; tests H1–H7), boxes with labels only while the picture matches the analysed frame (`overlay.ts`) | live run | arrows |
+| Voice adapter (Live + fallback) | ✔ `speechSynthesis` port (`voice.ts`: interrupt/queue, no repeat within 20 s, on/off, captions = on-screen text) | live run | 🚩 Gemini Live port, Sinhala/Tamil |
 | Report | — | — | ✔ |
 | Firebase Auth / Firestore / GCS / Cloud Run | — | replace infra | ✔ |
 | Vision evaluation script (FAR, false corrections, latency) | ✔ `scripts/eval-vision.mjs` | — | photo sets |

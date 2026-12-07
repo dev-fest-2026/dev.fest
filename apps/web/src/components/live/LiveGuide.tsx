@@ -1,7 +1,10 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import CenterFocusStrong from '@mui/icons-material/CenterFocusStrong';
 import TaskAlt from '@mui/icons-material/TaskAlt';
+import VolumeOff from '@mui/icons-material/VolumeOff';
+import VolumeUp from '@mui/icons-material/VolumeUp';
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
 import Box from '@mui/material/Box';
@@ -13,24 +16,24 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
-import type { ObservationPhase, ObservationResult, ObserveTrigger, StepMemory, TaskStep } from '@guidelens/shared';
-import { ApiError } from '@/lib/api';
-import { useAiUsage, useObserveStep } from '@/lib/attempts';
+import type { ObservationPhase, ObservationResult, TaskStep } from '@guidelens/shared';
+import { attemptKeys, useAiUsage, useObserveStep } from '@/lib/attempts';
 import { measureQuality } from '../camera/quality';
 import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
-import { changedShare, motion, THUMB_H, THUMB_W, type Thumb } from './change';
-import { lookSettingsFromEnv, nextLook } from './schedule';
+import { THUMB_H, THUMB_W, type Thumb } from './change';
+import { Heartbeat, type PauseReason } from './heartbeat';
+import { overlayBoxes } from './overlay';
+import { lookSettingsFromEnv } from './schedule';
+import type { VoiceControl } from './useVoice';
 
 /**
- * Hybrid heartbeat (schedule.ts): a look when the picture really changes (drift and light ignored,
- * change.ts), to confirm a mistake, periodically when nothing was seen for a while, and slowly
- * while the scene keeps moving. It pauses while a step is being checked. Directional guidance
- * comes from the approved workflow text; no model call is made to repeat it.
+ * Live guidance for the current step. The heartbeat (heartbeat.ts, schedule.ts) decides when to
+ * look; the voice (voice.ts) says what is already on screen; boxes are drawn only while the picture
+ * still matches the analysed frame (overlay.ts). Directional guidance comes from the approved
+ * workflow text; no model call is made to repeat it. Observation is advisory: only "Check my step"
+ * approves.
  */
-const SAMPLE_MS = 400;
 const SETTINGS = lookSettingsFromEnv();
-/** Streak keys of a mistake the server saw but has not confirmed yet (decide.ts). */
-const UNCONFIRMED_MISTAKE = /^(KNOWN|PREMATURE|UNEXPECTED|VIOLATED):/;
 
 function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
   canvas.width = THUMB_W;
@@ -42,10 +45,6 @@ function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
   for (let i = 0; i < out.length; i++) out[i] = 0.299 * data[i * 4]! + 0.587 * data[i * 4 + 1]! + 0.114 * data[i * 4 + 2]!;
   return out;
 }
-
-/** A mistake was seen but not confirmed yet: it needs another look before it is said. */
-const needsConfirmation = (memory: StepMemory | null) =>
-  !!memory?.streak && !memory.streak.confirmed && UNCONFIRMED_MISTAKE.test(memory.streak.key);
 
 function jpeg(video: HTMLVideoElement, maxWidth: number, quality: number): Promise<Blob | null> {
   const scale = Math.min(1, maxWidth / video.videoWidth);
@@ -72,6 +71,10 @@ const PHASE: Record<ObservationPhase, { label: string; color: 'default' | 'info'
 };
 
 type Advice = { severity: 'info' | 'warning' | 'error' | 'success'; title: string; text: string };
+type TaggedAdvice = Advice & { stepId: string };
+
+/** What the voice says for advice already on screen: corrections as they are, the rest with their title. */
+const spoken = (a: Advice) => (a.severity === 'error' || a.severity === 'warning' ? a.text : `${a.title}. ${a.text}`);
 
 export interface LiveGuideProps {
   attemptId: string;
@@ -84,134 +87,120 @@ export interface LiveGuideProps {
   checking: boolean;
   /** Uploads the photo as the step's proof and asks for formal verification. */
   onCheck: (photo: File, confirmedManualChecks: string[]) => Promise<void>;
+  voice: VoiceControl;
 }
 
-export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup, checking, onCheck }: LiveGuideProps) {
+export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup, checking, onCheck, voice }: LiveGuideProps) {
   const [open, setOpen] = useState(false);
   const [auto, setAuto] = useState(true);
   // Tagged with their step, so a new step simply shows nothing until it is observed.
   const [lastObservation, setObservation] = useState<ObservationResult | null>(null);
-  const [lastAdvice, setAdvice] = useState<(Advice & { stepId: string }) | null>(null);
+  const [lastAdvice, setAdvice] = useState<TaggedAdvice | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [budgetOut, setBudgetOut] = useState<string | null>(null);
+  const [looking, setLooking] = useState(false);
+  /** The live picture still matches the frame the last answer is about: only then are boxes drawn. */
+  const [sceneMatches, setSceneMatches] = useState(false);
   const [ticked, setTicked] = useState<{ stepId: string; ids: string[] }>({ stepId: step.id, ids: [] });
   const observation = lastObservation?.stepId === step.id ? lastObservation : null;
   const advice = lastAdvice?.stepId === step.id ? lastAdvice : null;
   const confirmed = ticked.stepId === step.id ? ticked.ids : [];
   const { videoRef, ...camera } = useCamera(open);
-  const observe = useObserveStep(attemptId);
+  const observe = useObserveStep(attemptId).mutateAsync;
   const usage = useAiUsage();
+  const qc = useQueryClient();
+  const { voice: speech, speaking } = voice;
 
-  const canvas = useRef<HTMLCanvasElement | null>(null);
-  const memory = useRef<StepMemory | null>(null);
-  const previous = useRef<Thumb | null>(null);
-  const observed = useRef<Thumb | null>(null);
-  const lastPhase = useRef<ObservationPhase | undefined>(undefined);
-  /** Looks in a row that brought nothing new: periodic looks back off while it grows. */
-  const repeats = useRef(0);
-  /** Mirrors `checking` for the sampling timer: no observation while a step is being checked. */
-  const paused = useRef(checking);
-  const movedAt = useRef(0);
-  const lastCall = useRef(0);
-  const busy = useRef(false);
+  const heartbeat = useRef<Heartbeat | null>(null);
   const stepId = useRef(step.id);
+  const adviceSaid = useRef<TaggedAdvice | null>(null);
 
-  // A new step starts with a clean memory; the picture at that moment is its baseline.
-  useEffect(() => {
-    stepId.current = step.id;
-    memory.current = null;
-    lastPhase.current = undefined;
-    repeats.current = 0;
-    observed.current = previous.current;
-  }, [step.id]);
-
-  useEffect(() => {
-    paused.current = checking;
-    // After a check the timer starts counting the gap again, so the next look sees the new step.
-    if (!checking) lastCall.current = Date.now();
-  }, [checking]);
-
-  /**
-   * The one way any trigger (change, confirm, periodic, moving, manual) reaches Gemini: one look at
-   * a time (claimed before the first await), none during a check, and the API's budget applies.
-   */
-  const look = useCallback(async (trigger: ObserveTrigger, moving: boolean) => {
-    const video = videoRef.current;
-    if (!video?.videoWidth || busy.current || paused.current) return;
-    busy.current = true;
-    try {
-      const quality = measureQuality(video, video.videoWidth, video.videoHeight);
-      if (quality.tooDark || quality.blurry) {
-        // No call for a frame the model could not judge anyway. While moving, the next sharp
-        // sample is taken instead (the timer tries again in a moment), so no hint is needed.
-        if (!moving || quality.tooDark) setHint(quality.tooDark ? 'Too dark: add light.' : 'Blurry: hold still for a moment.');
-        return;
-      }
-      setHint(null);
-      const blob = await jpeg(video, 640, 0.75);
-      if (!blob || paused.current) return; // a check may have started meanwhile
-      lastCall.current = Date.now();
-      const snapshot = canvas.current ? sample(video, canvas.current) : null;
-      const forStep = stepId.current;
-      const result = await observe.mutateAsync({
-        stepId: forStep,
-        frame: await base64(blob),
-        memory: memory.current,
-        trigger,
-        moving,
-      });
-      if (stepId.current !== forStep) return; // the step was approved meanwhile
-      const nothingNew = trigger !== 'CHANGE' && !result.change && result.phase === lastPhase.current;
-      repeats.current = nothingNew ? repeats.current + 1 : 0;
-      observed.current = snapshot;
-      memory.current = result.memory;
-      lastPhase.current = result.phase;
-      setObservation(result);
-      setAdvice((before) => {
-        const advice = nextAdvice(before?.stepId === forStep ? before : null, result);
-        return advice && { ...advice, stepId: forStep };
-      });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 429) {
-        setBudgetOut(error.message);
-        setAuto(false);
-      } else if (!(error instanceof ApiError && error.status === 409)) {
-        setHint(error instanceof Error ? error.message : 'The observation failed.');
-      }
-    } finally {
-      busy.current = false;
-    }
-  }, [observe, videoRef]);
-
-  // Change detection on tiny grey thumbnails: no network, no model.
+  // The heartbeat runs while the camera is open; it is stopped (late answers dropped) when it closes.
   useEffect(() => {
     if (!open || !camera.ready) return;
-    canvas.current ??= document.createElement('canvas');
-    const id = window.setInterval(() => {
-      const video = videoRef.current;
-      if (!video?.videoWidth || !canvas.current) return;
-      const now = Date.now();
-      const current = sample(video, canvas.current);
-      if (previous.current && motion(current, previous.current) > SETTINGS.motionLevel) movedAt.current = now;
-      previous.current = current;
-      observed.current ??= current; // baseline when the camera opens: no call for the first picture
-      if (!auto || budgetOut || paused.current || busy.current) return;
-      const decision = nextLook(
-        {
-          now,
-          lastLookAt: lastCall.current,
-          lastMotionAt: movedAt.current,
-          changedShare: changedShare(observed.current, current),
-          mistakePending: needsConfirmation(memory.current),
-          repeats: repeats.current,
-          phase: lastPhase.current,
-        },
-        SETTINGS,
-      );
-      if (decision.look) void look(decision.trigger, decision.moving);
-    }, SAMPLE_MS);
-    return () => window.clearInterval(id);
-  }, [open, camera.ready, auto, budgetOut, look, videoRef]);
+    const canvas = document.createElement('canvas');
+    const hb = new Heartbeat(stepId.current, SETTINGS, {
+      now: Date.now,
+      sample: () => {
+        const video = videoRef.current;
+        return video?.videoWidth ? sample(video, canvas) : null;
+      },
+      capture: async () => {
+        const video = videoRef.current;
+        if (!video?.videoWidth) return { skipped: 'dark' };
+        // No call for a frame the model could not judge anyway.
+        const quality = measureQuality(video, video.videoWidth, video.videoHeight);
+        if (quality.tooDark) return { skipped: 'dark' };
+        if (quality.blurry) return { skipped: 'blurry' };
+        const blob = await jpeg(video, 640, 0.75);
+        return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
+      },
+      observe,
+      onBusy: setLooking,
+      onScene: setSceneMatches,
+      onSkipped: (reason, moving) => {
+        // While moving, the next sharp sample is taken instead, so no hint is needed.
+        if (reason === 'dark') setHint('Too dark: add light.');
+        else if (!moving) setHint('Blurry: hold still for a moment.');
+      },
+      onResult: (result) => {
+        setHint(null);
+        setSceneMatches(false); // the next sample says whether the picture still matches
+        setObservation(result);
+        const before = adviceSaid.current?.stepId === result.stepId ? adviceSaid.current : null;
+        const next = nextAdvice(before, result);
+        const tagged = next && (next === before ? before : { ...next, stepId: result.stepId });
+        adviceSaid.current = tagged;
+        setAdvice(tagged);
+        if (next && tagged !== before) speech.say(spoken(next), next.severity === 'success' ? 'queue' : 'interrupt');
+      },
+      onError: (kind, message) => {
+        if (kind === 'budget') {
+          setBudgetOut(message);
+          setAuto(false);
+        } else if (kind === 'conflict') {
+          void qc.invalidateQueries({ queryKey: attemptKeys.all }); // the attempt moved on: reload it
+        } else if (kind === 'auth') {
+          setHint('You were signed out. Sign in again to keep watching.');
+        } else {
+          setHint(`${message} Trying again shortly.`);
+        }
+      },
+    });
+    const onVisibility = () => (document.hidden ? hb.pause('hidden') : hb.resume('hidden'));
+    onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+    hb.start();
+    heartbeat.current = hb;
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      hb.stop();
+      heartbeat.current = null;
+    };
+  }, [open, camera.ready, observe, qc, speech, videoRef]);
+
+  // Pause reasons follow the page: a check, watching off, a line being said (guide H6).
+  useEffect(() => {
+    const hb = heartbeat.current;
+    if (!hb) return;
+    const set = (reason: PauseReason, on: boolean) => (on ? hb.pause(reason) : hb.resume(reason));
+    set('check', checking);
+    set('off', !auto);
+    set('speech', speaking);
+  }, [checking, auto, speaking, open, camera.ready]);
+
+  // A new step: clean memory, late answers for the old step dropped.
+  useEffect(() => {
+    stepId.current = step.id;
+    heartbeat.current?.setStep(step.id);
+  }, [step.id]);
+
+  // Directional guidance, said once the camera is on (the tap also lets the browser speak).
+  useEffect(() => {
+    if (!open || !camera.ready) return;
+    const start = showSetup && setup ? `Start position: ${setup} ` : '';
+    speech.say(`${start}Step ${stepNumber} of ${total}: ${step.title}. ${step.instruction}`);
+  }, [open, camera.ready, showSetup, setup, stepNumber, total, step.title, step.instruction, speech]);
 
   async function check() {
     const video = videoRef.current;
@@ -223,6 +212,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
 
   const track = camera.stream?.getVideoTracks()[0];
   const mirrored = track?.getSettings().facingMode !== 'environment';
+  const boxes = observation && sceneMatches && !checking ? overlayBoxes(observation.highlights, mirrored) : [];
   const manual = step.manualChecks.map((text, i) => ({ id: `m${i + 1}`, text }));
   const used = usage.data;
 
@@ -233,18 +223,31 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
           <Typography id="live-title" variant="h6" component="h2">
             Live guidance
           </Typography>
-          {used && (
-            <Chip
-              size="small"
-              variant="outlined"
-              color={used.remaining !== null && used.remaining <= used.verifyReserve ? 'warning' : 'default'}
-              label={
-                used.limit === null
-                  ? `AI requests: ${used.used}`
-                  : `AI requests: ${used.used} of ${used.limit} (${used.verifyReserve} kept for checks)`
-              }
-            />
-          )}
+          <Stack direction="row" sx={{ alignItems: 'center', gap: 1 }}>
+            {voice.available && (
+              <FormControlLabel
+                control={<Switch size="small" checked={voice.enabled} onChange={(e) => voice.setEnabled(e.target.checked)} />}
+                label={
+                  <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
+                    {voice.enabled ? <VolumeUp fontSize="small" /> : <VolumeOff fontSize="small" />}
+                    Voice
+                  </Stack>
+                }
+              />
+            )}
+            {used && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={used.remaining !== null && used.remaining <= used.verifyReserve ? 'warning' : 'default'}
+                label={
+                  used.limit === null
+                    ? `AI requests: ${used.used}`
+                    : `AI requests: ${used.used} of ${used.limit} (${used.verifyReserve} kept for checks)`
+                }
+              />
+            )}
+          </Stack>
         </Stack>
 
         {/* Directional guidance: straight from the approved workflow. */}
@@ -267,24 +270,32 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         ) : camera.problem ? (
           <Alert severity="warning">{CAMERA_PROBLEMS[camera.problem]}</Alert>
         ) : (
-          <Box sx={{ position: 'relative', width: '100%', maxWidth: 640, mx: 'auto', transform: mirrored ? 'scaleX(-1)' : undefined }}>
-            <Box component="video" ref={videoRef} muted playsInline autoPlay aria-label="Camera view" sx={{ display: 'block', width: '100%', borderRadius: 1, bgcolor: 'common.black' }} />
-            {observation?.highlights.map((h, i) => (
+          <Box sx={{ position: 'relative', width: '100%', maxWidth: 640, mx: 'auto' }}>
+            {/* Only the picture is mirrored (front camera); boxes are placed for it and labels stay readable. */}
+            <Box component="video" ref={videoRef} muted playsInline autoPlay aria-label="Camera view" sx={{ display: 'block', width: '100%', borderRadius: 1, bgcolor: 'common.black', transform: mirrored ? 'scaleX(-1)' : undefined }} />
+            {boxes.map((b, i) => (
               <Box
                 key={i}
                 aria-hidden
                 sx={{
                   position: 'absolute',
-                  top: `${h.box2d[0] / 10}%`,
-                  left: `${h.box2d[1] / 10}%`,
-                  height: `${(h.box2d[2] - h.box2d[0]) / 10}%`,
-                  width: `${(h.box2d[3] - h.box2d[1]) / 10}%`,
+                  top: `${b.top}%`,
+                  left: `${b.left}%`,
+                  width: `${b.width}%`,
+                  height: `${b.height}%`,
                   border: 2,
                   borderColor: 'success.light',
                   borderRadius: 1,
                   pointerEvents: 'none',
                 }}
-              />
+              >
+                <Typography
+                  variant="caption"
+                  sx={{ position: 'absolute', top: 0, left: 0, transform: 'translateY(-100%)', px: 0.5, borderRadius: 0.5, bgcolor: 'success.light', color: 'common.black', whiteSpace: 'nowrap' }}
+                >
+                  {b.label}
+                </Typography>
+              </Box>
             ))}
             {!camera.ready && (
               <CircularProgress aria-label="Opening camera" sx={{ position: 'absolute', top: '45%', left: '45%' }} />
@@ -296,13 +307,13 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
             <FormControlLabel
               control={<Switch checked={auto} disabled={!!budgetOut} onChange={(e) => setAuto(e.target.checked)} />}
-              label={observe.isPending ? 'Looking…' : auto ? 'Watching: looks on changes, and every so often' : 'Watching paused'}
+              label={looking ? 'Looking…' : auto ? 'Watching: looks on changes, and every so often' : 'Watching paused'}
             />
             <Button
               size="small"
-              startIcon={observe.isPending ? <CircularProgress size={14} /> : <CenterFocusStrong />}
-              disabled={observe.isPending || checking || !!budgetOut}
-              onClick={() => void look('MANUAL', false)}
+              startIcon={looking ? <CircularProgress size={14} /> : <CenterFocusStrong />}
+              disabled={looking || checking || !!budgetOut}
+              onClick={() => heartbeat.current?.lookNow()}
             >
               Look now
             </Button>
@@ -367,7 +378,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
               size="large"
               startIcon={checking ? <CircularProgress size={16} color="inherit" /> : <TaskAlt />}
               // Waits for a look in progress, so a check and an observation never overlap.
-              disabled={checking || observe.isPending || confirmed.length < manual.length}
+              disabled={checking || looking || confirmed.length < manual.length}
               onClick={() => void check().catch((e: unknown) => setHint(e instanceof Error ? e.message : 'The check failed.'))}
             >
               {checking ? 'Checking…' : 'Check my step'}

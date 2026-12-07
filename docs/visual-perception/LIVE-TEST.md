@@ -35,6 +35,21 @@ without spending a request); blurred or dark frames are skipped. Settings: `NEXT
 the API (1 for the still-hand finger test; 2 is safer for cluttered real tasks). Tests:
 `apps/web` `npx vitest run`, `apps/api` `src/perception/decide.spec.ts`.
 
+The loop lives in `apps/web/src/components/live/heartbeat.ts` (guide 04 H1–H7 in
+`heartbeat.test.ts`, fake timers, no Gemini). A failed look backs off (6 s, 12 s, then 15 s); a 409
+reloads the attempt; being signed out pauses watching; the request budget (429) stops it. Looking
+also pauses while the voice speaks and while the tab is hidden, and a step change or a check drops
+any answer still on its way.
+
+### Voice and boxes
+
+- **Voice** (switch in the panel, remembered on the device): says the step instruction, corrections,
+  "Can't see it clearly" requests, "Looks done", "Step n done" and "Task complete". Everything said
+  is also on screen. A correction interrupts; the same line is not repeated within 20 s.
+- **Boxes** with labels show only while the live picture still matches the frame they were found
+  in; they disappear when the hand moves or the scene changes, on a new step and during a check.
+  Only the video is mirrored (front camera), so labels stay readable.
+
 ## Request budget (20)
 
 Uncomment in `apps/api/.env.development` (committed commented out, so normal development has no limit): `GEMINI_CALL_BUDGET=20`, `GEMINI_VERIFY_RESERVE=7`, `OBSERVE_CONFIRMATIONS=1`.
@@ -67,6 +82,8 @@ The workflow was published from `finger-cases.json` with no Gemini call:
    index, hold still: expect **Corrected** and **Looks done**. Tap **Check my step**: approved.
    Optional on step 4: lower the thumb, hold still, expect a correction, raise it again.
 7. Continue to the little finger. After the fifth approval: **Task complete**.
+8. Voice and boxes: with voice on, each instruction and the correction in step 6 is spoken once;
+   move your hand after a look and the boxes vanish until the next look.
 
 ### Result of the first run (2026-12-07, before the fixes)
 
@@ -80,7 +97,7 @@ Restart the API before a new run to reset the budget.
 
 ## Limits
 
-- Advisory boxes only (the hand), no arrows, no voice.
+- Boxes only (no arrows). Voice is the browser's built-in speech (English); Gemini Live is not wired yet.
 - A finger raised and lowered between two looks is not seen (state changes, not motion).
 - The thresholds for movement and change were not tuned on a real camera yet.
 - Single API instance: the budget and the in-flight locks are per process.

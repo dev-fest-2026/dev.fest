@@ -24,6 +24,7 @@ import type { Attempt, MediaAsset, Submission, TaskStep, VerificationResult } fr
 import { AuthGate } from '@/components/AuthGate';
 import { CameraDialog, type CaptureMode } from '@/components/camera/CameraDialog';
 import { LiveGuide } from '@/components/live/LiveGuide';
+import { useVoice } from '@/components/live/useVoice';
 import { MediaTile } from '@/components/media/MediaTile';
 import { PageHeader } from '@/components/PageHeader';
 import { StatusChip } from '@/components/StatusChip';
@@ -126,6 +127,7 @@ function Steps({ attempt, setup }: { attempt: Attempt; setup: string | null }) {
   const firstOpen = Math.max(0, steps.findIndex((s) => s.id === attempt.currentStepId));
   const [index, setIndex] = useState(attempt.currentStepId ? firstOpen : steps.length - 1);
   const [camera, setCamera] = useState<CaptureMode | null>(null);
+  const voice = useVoice();
 
   const step = steps[index]!;
   const submission = attempt.submissions.find((s) => s.stepId === step.id);
@@ -146,16 +148,22 @@ function Steps({ attempt, setup }: { attempt: Attempt; setup: string | null }) {
     const asset = await withRetry(() => uploadFile<MediaAsset>('/media', file));
     await submit.mutateAsync({ stepId, mediaId: asset.id });
     const checked = await verify.mutateAsync({ stepId, confirmedManualChecks });
-    setResult(checked);
-    const next = steps.findIndex((s) => s.id === checked.attempt.currentStepId);
-    if (checked.outcome === 'APPROVED' && next >= 0) setIndex(next);
+    showResult(checked, current + 1);
   }
 
   async function check(confirmedManualChecks: string[]) {
     const checked = await verify.mutateAsync({ stepId: step.id, confirmedManualChecks });
+    showResult(checked, index + 1);
+  }
+
+  /** Shows and says the check result; an approval moves to the next step. */
+  function showResult(checked: VerificationResult, stepNumber: number) {
     setResult(checked);
     const next = steps.findIndex((s) => s.id === checked.attempt.currentStepId);
     if (checked.outcome === 'APPROVED' && next >= 0) setIndex(next);
+    if (checked.outcome !== 'APPROVED') voice.voice.say(checked.message, 'interrupt');
+    else if (checked.attempt.status === 'completed') voice.voice.say(`Step ${stepNumber} done. Task complete. Well done.`, 'interrupt');
+    else voice.voice.say(`Step ${stepNumber} done.`, 'interrupt');
   }
 
   function go(to: number) {
@@ -204,6 +212,7 @@ function Steps({ attempt, setup }: { attempt: Attempt; setup: string | null }) {
             showSetup={approved === 0}
             checking={verify.isPending || submit.isPending}
             onCheck={checkLive}
+            voice={voice}
           />
         )}
 
