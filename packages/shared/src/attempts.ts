@@ -34,6 +34,10 @@ export const attemptSchema = z.object({
   id: z.uuid(),
   taskId: z.uuid(),
   taskTitle: z.string(),
+  /** The published version this attempt is pinned to: its steps never change mid-run. */
+  taskVersion: z.number().int(),
+  /** The steps of that version, in order. */
+  steps: z.array(taskStepSchema),
   status: z.enum(ATTEMPT_STATUSES),
   /** The first step still needing proof; null once every step has a pending or approved submission. */
   currentStepId: z.uuid().nullable(),
@@ -53,6 +57,7 @@ export const stepContextSchema = z.object({
   attemptId: z.uuid(),
   taskId: z.uuid(),
   taskTitle: z.string(),
+  taskVersion: z.number().int(),
   stepCount: z.number().int(),
   /** null once every step has proof. */
   step: taskStepSchema.nullable(),

@@ -7,9 +7,10 @@ import { MediaAsset } from './media-asset.entity.js';
 import { MediaProbeService } from './media-probe.service.js';
 import { MediaController } from './media.controller.js';
 import { MediaService } from './media.service.js';
+import { TaskVersion } from '../tasks/task-version.entity.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([MediaAsset, StepMedia, StepSubmission, Task])],
+  imports: [TypeOrmModule.forFeature([MediaAsset, StepMedia, StepSubmission, Task, TaskVersion])],
   controllers: [MediaController],
   providers: [MediaService, MediaProbeService],
   exports: [MediaService],

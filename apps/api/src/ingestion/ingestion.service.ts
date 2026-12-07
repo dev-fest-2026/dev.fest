@@ -15,7 +15,6 @@ import {
 } from '@guidelens/shared';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { Attempt } from '../attempts/attempt.entity.js';
 import {
   GeminiCallError,
   GeminiNotConfiguredError,
@@ -62,7 +61,6 @@ export class IngestionService {
     @InjectRepository(Task) private readonly tasks: Repository<Task>,
     @InjectRepository(TaskStep) private readonly steps: Repository<TaskStep>,
     @InjectRepository(MediaAsset) private readonly media: Repository<MediaAsset>,
-    @InjectRepository(Attempt) private readonly attempts: Repository<Attempt>,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly mediaService: MediaService,
     private readonly gemini: GeminiService,
@@ -110,12 +108,7 @@ export class IngestionService {
       if (!input.replaceSteps) {
         throw new ConflictException('This task already has steps. Confirm replacing them to generate new ones.');
       }
-      // Replacing steps deletes intern submissions with them (cascade): never do that silently.
-      if (await this.attempts.existsBy({ taskId })) {
-        throw new ConflictException(
-          'Interns have already worked on this task, so its steps cannot be replaced. Create a new task for this manual.',
-        );
-      }
+      // Safe for interns: attempts are pinned to a published TaskVersion, never to these draft steps.
     }
     return { task, source };
   }

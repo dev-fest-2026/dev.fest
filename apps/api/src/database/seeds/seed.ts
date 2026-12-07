@@ -6,6 +6,8 @@ import { buildDataSourceOptions } from '../database.options.js';
 import { User } from '../../users/user.entity.js';
 import { Task } from '../../tasks/task.entity.js';
 import { TaskStep } from '../../tasks/task-step.entity.js';
+import { TaskVersion } from '../../tasks/task-version.entity.js';
+import { toSnapshotStep } from '../../tasks/tasks.mapper.js';
 
 /**
  * Idempotent dev/test seed: safe to run many times.
@@ -93,9 +95,19 @@ async function seed() {
         }),
       );
       const steps = tx.getRepository(TaskStep);
-      await steps.save(
+      const saved = await steps.save(
         DEMO_TASK.steps.map((s, i) => steps.create({ ...s, taskId: task.id, position: i + 1 })),
       );
+      // Published = has a version (attempts are pinned to it), as TasksService.publish does.
+      await tx.insert(TaskVersion, {
+        taskId: task.id,
+        version: 1,
+        title: task.title,
+        description: task.description,
+        steps: saved.map(toSnapshotStep),
+        publishedById: instructor.id,
+        publishedAt: task.publishedAt!,
+      });
       console.log(`Seeded demo task with ${DEMO_TASK.steps.length} steps`);
     });
   } finally {

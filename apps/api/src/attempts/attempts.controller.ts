@@ -14,7 +14,6 @@ import {
 import { CurrentUser } from '@nestjs/authentication';
 import type { Response } from 'express';
 import { Roles } from '../auth/roles.decorator.js';
-import { toAttemptDto } from './attempts.mapper.js';
 import { AttemptsService } from './attempts.service.js';
 
 const uuid = new ParseUUIDPipe();
@@ -33,7 +32,7 @@ export class AttemptsController {
   ): Promise<Attempt> {
     const { attempt, created } = await this.attempts.start(body.taskId, user);
     res.status(created ? 201 : 200);
-    return toAttemptDto(attempt);
+    return this.attempts.toDto(attempt);
   }
 
   /** The signed-in user's own attempts, newest first. */
@@ -42,12 +41,12 @@ export class AttemptsController {
     @Query({ schema: listAttemptsQuerySchema }) query: ListAttemptsQuery,
     @CurrentUser() user: PublicUser,
   ): Promise<Attempt[]> {
-    return (await this.attempts.listMine(user, query.taskId)).map(toAttemptDto);
+    return Promise.all((await this.attempts.listMine(user, query.taskId)).map((a) => this.attempts.toDto(a)));
   }
 
   @Get(':id')
   async get(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser): Promise<Attempt> {
-    return toAttemptDto(await this.attempts.get(id, user));
+    return this.attempts.toDto(await this.attempts.get(id, user));
   }
 
   /** The current step's guidance/verification context. The intern, or staff. */
@@ -64,6 +63,6 @@ export class AttemptsController {
     @Body({ schema: submitStepSchema }) body: SubmitStepInput,
     @CurrentUser() user: PublicUser,
   ): Promise<Attempt> {
-    return toAttemptDto(await this.attempts.submit(id, stepId, body.mediaId, user));
+    return this.attempts.toDto(await this.attempts.submit(id, stepId, body.mediaId, user));
   }
 }

@@ -1,7 +1,9 @@
-import type { TaskDetail, TaskStep as TaskStepDto, TaskSummary } from '@guidelens/shared';
+import type { MediaAsset as MediaAssetDto, TaskDetail, TaskStep as TaskStepDto, TaskSummary } from '@guidelens/shared';
+import type { MediaAsset } from '../media/media-asset.entity.js';
 import { toMediaDto } from '../media/media.mapper.js';
 import { knowledgeOf } from './step-knowledge.js';
 import type { TaskStep } from './task-step.entity.js';
+import type { SnapshotStep } from './task-version.entity.js';
 import type { Task } from './task.entity.js';
 import { lintWorkflow } from './workflow-lint.js';
 
@@ -29,6 +31,23 @@ export function toStepDto(step: TaskStep): TaskStepDto {
       .sort((a, b) => a.position - b.position)
       .flatMap((link) => (link.media ? [toMediaDto(link.media)] : [])),
   };
+}
+
+/** A step frozen for a TaskVersion: its media by id, in order. */
+export function toSnapshotStep(step: TaskStep): SnapshotStep {
+  const { media, ...rest } = toStepDto(step);
+  return { ...rest, mediaIds: media.map((m) => m.id) };
+}
+
+/** Snapshot steps back to DTOs. A media id missing from `media` is left out. */
+export function fromSnapshot(steps: SnapshotStep[], media: Map<string, MediaAsset>): TaskStepDto[] {
+  return steps.map(({ mediaIds, ...rest }) => ({
+    ...rest,
+    media: mediaIds.flatMap((id): MediaAssetDto[] => {
+      const asset = media.get(id);
+      return asset ? [toMediaDto(asset)] : [];
+    }),
+  }));
 }
 
 /** Validation issues of a task's current steps (also what blocks publishing). */

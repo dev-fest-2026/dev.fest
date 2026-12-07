@@ -21,15 +21,18 @@ import { MediaAsset } from '../media/media-asset.entity.js';
 import { isStaff, isVisualMedia } from '../media/media.service.js';
 import { StepMedia } from './step-media.entity.js';
 import { applyKnowledge } from './step-knowledge.js';
-import { taskIssues } from './tasks.mapper.js';
+import { taskIssues, toSnapshotStep } from './tasks.mapper.js';
 import { blockingMessages } from './workflow-lint.js';
 import { TaskStep } from './task-step.entity.js';
 import { Task } from './task.entity.js';
+import { TaskVersion } from './task-version.entity.js';
 
 /**
  * Rules:
  * - Interns see published tasks only; staff see everything.
  * - Only drafts can be edited (task, steps, step media). Unpublish to edit a published task.
+ * - Publishing saves an immutable TaskVersion (v1, v2, …). Attempts run on their version, so
+ *   unpublishing and editing never changes a run in progress; new attempts use the latest.
  * - Publishing needs a workflow without blocking issues (see workflow-lint.ts): at least one
  *   step, and every step has an instruction and a mandatory verification criterion.
  */
@@ -112,7 +115,21 @@ export class TasksService {
       };
       throw new UnprocessableEntityException(body);
     }
-    await this.tasks.update({ id }, { status: 'published', publishedAt: new Date() });
+    const steps = [...(task.steps ?? [])].sort((a, b) => a.position - b.position);
+    const publishedAt = new Date();
+    await this.dataSource.transaction(async (tx) => {
+      const last = await tx.getRepository(TaskVersion).maximum('version', { taskId: id });
+      await tx.insert(TaskVersion, {
+        taskId: id,
+        version: (last ?? 0) + 1,
+        title: task.title,
+        description: task.description,
+        steps: steps.map(toSnapshotStep),
+        publishedById: user.id,
+        publishedAt,
+      });
+      await tx.update(Task, { id }, { status: 'published', publishedAt });
+    });
     return this.get(id, user);
   }
 

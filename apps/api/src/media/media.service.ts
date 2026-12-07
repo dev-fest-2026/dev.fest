@@ -19,6 +19,7 @@ import { StepSubmission } from '../attempts/step-submission.entity.js';
 import { MEDIA_DISK } from '../storage/media-disk.js';
 import { StepMedia } from '../tasks/step-media.entity.js';
 import { Task } from '../tasks/task.entity.js';
+import { TaskVersion } from '../tasks/task-version.entity.js';
 import { MediaAsset } from './media-asset.entity.js';
 import { evaluateMedia } from './media-checks.js';
 import { MediaProbeService } from './media-probe.service.js';
@@ -36,6 +37,7 @@ export class MediaService {
     @InjectRepository(StepMedia) private readonly stepMedia: Repository<StepMedia>,
     @InjectRepository(StepSubmission) private readonly submissions: Repository<StepSubmission>,
     @InjectRepository(Task) private readonly tasks: Repository<Task>,
+    @InjectRepository(TaskVersion) private readonly versions: Repository<TaskVersion>,
     @InjectDisk(MEDIA_DISK) private readonly disk: StorageDisk,
     private readonly probe: MediaProbeService,
   ) {}
@@ -93,8 +95,8 @@ export class MediaService {
   }
 
   /**
-   * Who may see a file: staff — everything; others — their own uploads and the reference
-   * media of published tasks.
+   * Who may see a file: staff — everything; others — their own uploads, the reference media
+   * of published tasks, and the reference media of the versions their attempts are pinned to.
    */
   async findVisible(id: string, user: PublicUser): Promise<MediaAsset> {
     const asset = await this.assets.findOneBy({ id });
@@ -108,22 +110,34 @@ export class MediaService {
       .where('sm.media_id = :id', { id })
       .andWhere("task.status = 'published'")
       .getExists();
-    if (!onPublishedTask) throw new NotFoundException('Media not found');
+    if (onPublishedTask) return asset;
+
+    const onPinnedVersion = await this.versions
+      .createQueryBuilder('v')
+      .innerJoin('attempts', 'a', 'a.task_version_id = v.id')
+      .where('a.intern_id = :userId', { userId: user.id })
+      .andWhere('v.steps @> CAST(:needle AS jsonb)', { needle: inSnapshot(id) })
+      .getExists();
+    if (!onPinnedVersion) throw new NotFoundException('Media not found');
     return asset;
   }
 
-  /** Deletes an unused file. Owner or staff; refused while a step, a submission or a task (as its manual) uses it. */
+  /**
+   * Deletes an unused file. Owner or staff; refused while a step, a published version, a
+   * submission or a task (as its manual) uses it.
+   */
   async remove(id: string, user: PublicUser): Promise<void> {
     const asset = await this.findVisible(id, user);
     if (!isStaff(user) && asset.uploadedById !== user.id) {
       throw new ForbiddenException('You can only delete your own uploads');
     }
-    const [onStep, onSubmission, asSource] = await Promise.all([
+    const [onStep, onVersion, onSubmission, asSource] = await Promise.all([
       this.stepMedia.existsBy({ mediaId: id }),
+      this.versions.createQueryBuilder('v').where('v.steps @> CAST(:needle AS jsonb)', { needle: inSnapshot(id) }).getExists(),
       this.submissions.existsBy({ mediaId: id }),
       this.tasks.existsBy({ sourceMediaId: id }),
     ]);
-    if (onStep || onSubmission || asSource) {
+    if (onStep || onVersion || onSubmission || asSource) {
       throw new ConflictException('This file is still used by a step, a submission or a task');
     }
     await this.assets.delete({ id });
@@ -133,4 +147,9 @@ export class MediaService {
   get mediaDisk(): StorageDisk {
     return this.disk;
   }
+}
+
+/** jsonb containment needle: a TaskVersion step list that references media `id`. */
+function inSnapshot(id: string): string {
+  return JSON.stringify([{ mediaIds: [id] }]);
 }
