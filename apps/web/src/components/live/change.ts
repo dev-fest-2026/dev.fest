@@ -27,16 +27,31 @@ export function motion(a: Thumb, b: Thumb): number {
 
 const mean = (t: Thumb) => t.reduce((s, v) => s + v, 0) / t.length;
 
-/** Share of pixels that changed strongly between two still frames, after the best small shift. */
-export function changedShare(a: Thumb, b: Thumb, w = THUMB_W, h = THUMB_H, maxShift = MAX_SHIFT): number {
+/**
+ * Share of pixels that changed strongly between two still frames, after the best small shift. `center`
+ * (EXPERIMENT, signals.ts) is a known camera drift in thumbnail pixels: the search is centred on it, and
+ * a drift too large to compare counts as a full change.
+ */
+export function changedShare(
+  a: Thumb,
+  b: Thumb,
+  w = THUMB_W,
+  h = THUMB_H,
+  maxShift = MAX_SHIFT,
+  center: { dx: number; dy: number } = { dx: 0, dy: 0 },
+): number {
+  const cx = Math.round(center.dx);
+  const cy = Math.round(center.dy);
+  const m = maxShift + Math.max(Math.abs(cx), Math.abs(cy));
+  if (4 * m >= Math.min(w, h)) return 1;
   const offset = mean(b) - mean(a);
-  const area = (w - 2 * maxShift) * (h - 2 * maxShift);
+  const area = (w - 2 * m) * (h - 2 * m);
   let best = Infinity;
-  for (let dy = -maxShift; dy <= maxShift; dy++) {
-    for (let dx = -maxShift; dx <= maxShift; dx++) {
+  for (let dy = cy - maxShift; dy <= cy + maxShift; dy++) {
+    for (let dx = cx - maxShift; dx <= cx + maxShift; dx++) {
       let changed = 0;
-      for (let y = maxShift; y < h - maxShift && changed < best; y++) {
-        for (let x = maxShift; x < w - maxShift; x++) {
+      for (let y = m; y < h - m && changed < best; y++) {
+        for (let x = m; x < w - m; x++) {
           const d = b[(y + dy) * w + x + dx]! - a[y * w + x]! - offset;
           if (d > STRONG_PIXEL || d < -STRONG_PIXEL) changed++;
         }

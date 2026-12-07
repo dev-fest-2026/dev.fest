@@ -29,6 +29,8 @@ describe('hand signals (experiment)', () => {
     expect(signalSourceFromEnv()).toBe('pixel');
     vi.stubEnv('NEXT_PUBLIC_PERCEPTION_SIGNALS', 'hands');
     expect(signalSourceFromEnv()).toBe('hands');
+    vi.stubEnv('NEXT_PUBLIC_PERCEPTION_SIGNALS', 'flow');
+    expect(signalSourceFromEnv()).toBe('flow');
     vi.stubEnv('NEXT_PUBLIC_PERCEPTION_SIGNALS', 'opencv');
     expect(signalSourceFromEnv()).toBe('pixel');
   });
@@ -97,12 +99,12 @@ describe('nextLook with a hand cue', () => {
   });
 
   it('still hands settle the moment sooner than the pixel wait; moving hands hold it back', () => {
-    expect(decide({ lastMotionAt: T - 500, hands: { moving: false, covering: false } })).toBe('CHANGE');
-    expect(decide({ hands: { moving: true, covering: false } })).toBe('wait');
+    expect(decide({ lastMotionAt: T - 500, cue: { moving: false, covering: false } })).toBe('CHANGE');
+    expect(decide({ cue: { moving: true, covering: false } })).toBe('wait');
   });
 
   it('a hand covering the view holds back every look but CONFIRM', () => {
-    expect(decide({ hands: { moving: false, covering: true } })).toBe('wait');
-    expect(decide({ mistakePending: true, hands: { moving: false, covering: true } })).toBe('CONFIRM');
+    expect(decide({ cue: { moving: false, covering: true } })).toBe('wait');
+    expect(decide({ mistakePending: true, cue: { moving: false, covering: true } })).toBe('CONFIRM');
   });
 });

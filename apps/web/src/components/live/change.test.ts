@@ -35,6 +35,15 @@ describe('changedShare (is a new state worth a look?)', () => {
     expect(changed(scene([0, 1]), scene([0, 1, 2], { dx: 2, dy: 1, noise: 8, seed: 9 }))).toBe(true);
   });
 
+  it('EXPERIMENT: a known camera drift beyond 3 px is compensated, a real change still counts', () => {
+    const drift = { dx: 7, dy: -4 };
+    const moved = scene([0, 1], drift);
+    expect(changed(scene([0, 1]), moved)).toBe(true); // without the drift: looks like a new state
+    expect(changedShare(scene([0, 1]), moved, THUMB_W, THUMB_H, 3, drift)).toBeLessThanOrEqual(DEFAULT_LOOK_SETTINGS.changeShare);
+    expect(changedShare(scene([0, 1]), scene([0], drift), THUMB_W, THUMB_H, 3, drift)).toBeGreaterThan(DEFAULT_LOOK_SETTINGS.changeShare);
+    expect(changedShare(scene([0]), scene([0]), THUMB_W, THUMB_H, 3, { dx: 20, dy: 0 })).toBe(1); // too far to compare
+  });
+
   it('motion is high while the scene moves, low when only noise differs', () => {
     // Between two samples 0.4 s apart a moving hand or tool shifts several thumbnail pixels.
     const level = DEFAULT_LOOK_SETTINGS.motionLevel;

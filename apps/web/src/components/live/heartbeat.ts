@@ -1,7 +1,7 @@
 import type { ObservationPhase, ObservationResult, ObserveTrigger, StepMemory } from '@guidelens/shared';
 import { changedShare, motion, type Thumb } from './change';
 import { nextLook, type LookSettings } from './schedule';
-import type { HandCue } from './signals';
+import type { SignalCue } from './signals';
 
 /**
  * Heartbeat controller (guide 04 §4B, ARCHITECTURE §6.3): samples the camera every SAMPLE_MS, asks
@@ -52,8 +52,8 @@ export interface HeartbeatDeps {
   onError: (kind: HeartbeatError, message: string) => void;
   /** The live picture still matches (true) or no longer matches (false) the last observed frame. */
   onScene: (matches: boolean) => void;
-  /** EXPERIMENT (signals.ts): hand cue for this sample; absent in `pixel` mode. */
-  hands?: (now: number) => HandCue | undefined;
+  /** EXPERIMENT (signals.ts): cue of a hand or flow source for this sample; absent in `pixel` mode. */
+  signals?: (now: number) => SignalCue | undefined;
 }
 
 const statusOf = (error: unknown) =>
@@ -78,6 +78,8 @@ export class Heartbeat {
   /** Looks in a row that brought nothing new: periodic looks back off while it grows. */
   private repeats = 0;
   private sceneMatches: boolean | null = null;
+  /** EXPERIMENT: camera drift (thumbnail px) since the observed frame, from a flow source. */
+  private drift = { dx: 0, dy: 0 };
 
   constructor(
     private stepId: string,
@@ -109,6 +111,7 @@ export class Heartbeat {
     this.phase = undefined;
     this.repeats = 0;
     this.observed = this.previous;
+    this.drift = { dx: 0, dy: 0 };
   }
 
   pause(reason: PauseReason): void {
@@ -141,20 +144,27 @@ export class Heartbeat {
     this.previous = current;
     this.observed ??= current; // baseline when the camera opens: no call for the first picture
     const share = changedShare(this.observed, current);
+    // Boxes need the same view, so the scene test ignores drift compensation.
     this.reportScene(!moving && share <= this.settings.changeShare);
 
-    const hands = this.deps.hands?.(now); // every sample, so hand tracking stays continuous
+    const signal = this.deps.signals?.(now); // every sample, so tracking stays continuous
+    const cue = signal?.withPixels && moving ? { ...signal, moving: true } : signal;
+    if (cue?.shift) this.drift = { dx: this.drift.dx + cue.shift.dx, dy: this.drift.dy + cue.shift.dy };
+    // With a known camera drift, a view that only moved is not a new state. Compensation only ever
+    // lowers the share, so a wrong drift (a large hand taken for the camera) cannot invent a change.
+    const drifted = Math.round(this.drift.dx) !== 0 || Math.round(this.drift.dy) !== 0;
+    const lookShare = drifted ? Math.min(share, changedShare(this.observed, current, undefined, undefined, undefined, this.drift)) : share;
     if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) return;
     const decision = nextLook(
       {
         now,
         lastLookAt: this.lastLookAt,
         lastMotionAt: this.movedAt,
-        changedShare: share,
+        changedShare: lookShare,
         mistakePending: needsConfirmation(this.memory),
         repeats: this.repeats,
         phase: this.phase,
-        hands,
+        cue,
       },
       this.settings,
     );
@@ -176,6 +186,7 @@ export class Heartbeat {
     let sent = false;
     // The thumbnail of the frame being sent: what the answer (and its boxes) will be about.
     const snapshot = this.deps.sample() ?? this.previous;
+    const driftAtSnapshot = this.drift;
     try {
       const shot = await this.deps.capture(moving);
       if (!current()) return;
@@ -197,6 +208,7 @@ export class Heartbeat {
       const nothingNew = trigger !== 'CHANGE' && !result.change && result.phase === this.phase;
       this.repeats = nothingNew ? this.repeats + 1 : 0;
       this.observed = snapshot;
+      this.drift = { dx: this.drift.dx - driftAtSnapshot.dx, dy: this.drift.dy - driftAtSnapshot.dy };
       this.memory = result.memory;
       this.phase = result.phase;
       this.sceneMatches = null; // the next sample reports whether the picture still matches

@@ -1,12 +1,13 @@
 /**
- * EXPERIMENT (docs/visual-perception/EXPERIMENT-MEDIAPIPE.md): hand signals for the live heartbeat.
+ * EXPERIMENT (docs/visual-perception/EXPERIMENT-MEDIAPIPE.md): extra signals for the live heartbeat.
  * Off by default: NEXT_PUBLIC_PERCEPTION_SIGNALS=pixel keeps today's behaviour; `hands` adds a hand
- * landmark model (handLandmarker.ts) that tells schedule.ts whether the hands are moving.
+ * landmark model (handLandmarker.ts), `flow` adds optical flow (flowSignals.ts). Each gives schedule.ts
+ * one cue: is something moving, and how far the camera moved.
  *
  * Pure and general: whole-hand movement and shape change, hands leaving, hands covering the view. No
  * finger counting or finger-specific rule. No hand seen for a while → no cue, so the pixel rules apply.
  */
-export type SignalSource = 'pixel' | 'hands';
+export type SignalSource = 'pixel' | 'hands' | 'flow';
 
 export interface Point {
   x: number;
@@ -15,12 +16,16 @@ export interface Point {
 /** Normalized (0–1) landmarks of each detected hand. */
 export type Hands = Point[][];
 
-/** What the heartbeat passes to nextLook in `hands` mode. */
-export interface HandCue {
-  /** The hands moved recently (or just left the view): not a good moment to look. */
+/** What a signal source tells the heartbeat for one sample (absent: the pixel rules decide). */
+export interface SignalCue {
+  /** Something moved recently (or the hands just left the view): not a good moment to look. */
   moving: boolean;
   /** A hand covers much of the view: the work behind it cannot be judged. */
   covering: boolean;
+  /** Camera movement since the last cue, in thumbnail pixels (change.ts), so drift is not a change. */
+  shift?: { dx: number; dy: number };
+  /** Pixel motion in this sample also counts as moving (flow: a hand over a plain surface has no tracks). */
+  withPixels?: boolean;
 }
 
 export interface HandSettings {
@@ -49,9 +54,10 @@ const num = (value: string | undefined, fallback: number) => {
   return value !== undefined && value !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
 };
 
-/** NEXT_PUBLIC_PERCEPTION_SIGNALS (read literally so Next.js inlines it): anything but `hands` is `pixel`. */
+/** NEXT_PUBLIC_PERCEPTION_SIGNALS (read literally so Next.js inlines it): `hands`, `flow`, else `pixel`. */
 export function signalSourceFromEnv(): SignalSource {
-  return process.env.NEXT_PUBLIC_PERCEPTION_SIGNALS === 'hands' ? 'hands' : 'pixel';
+  const value = process.env.NEXT_PUBLIC_PERCEPTION_SIGNALS;
+  return value === 'hands' || value === 'flow' ? value : 'pixel';
 }
 
 export function handSettingsFromEnv(): HandSettings {
@@ -114,7 +120,7 @@ export class HandTracker {
 
   constructor(private readonly settings: HandSettings = DEFAULT_HAND_SETTINGS) {}
 
-  update(hands: Hands, now: number): HandCue | undefined {
+  update(hands: Hands, now: number): SignalCue | undefined {
     const s = this.settings;
     if (hands.length > 0) {
       const prev = this.previous;

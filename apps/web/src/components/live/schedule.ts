@@ -1,5 +1,5 @@
 import type { ObservationPhase, ObserveTrigger } from '@guidelens/shared';
-import type { HandCue } from './signals';
+import type { SignalCue } from './signals';
 
 /**
  * When the live heartbeat asks Gemini to look (docs/visual-perception/LIVE-TEST.md). Pure, so it is
@@ -78,10 +78,10 @@ export interface LookState {
   /** Phase of the last look on this step. */
   phase: ObservationPhase | undefined;
   /**
-   * EXPERIMENT (signals.ts, off by default): hand landmarks, when hands were seen lately. They replace
-   * the pixel stillness test, and a hand covering the view holds back every look but CONFIRM.
+   * EXPERIMENT (signals.ts, off by default): a cue from hand landmarks or optical flow. It replaces the
+   * pixel stillness test, and a hand covering the view holds back every look but CONFIRM.
    */
-  hands?: HandCue;
+  cue?: SignalCue;
 }
 
 export type LookDecision = { look: true; trigger: ObserveTrigger; moving: boolean } | { look: false };
@@ -95,11 +95,11 @@ export function periodicWait(settings: LookSettings, repeats: number): number {
 export function nextLook(state: LookState, settings: LookSettings): LookDecision {
   const sinceLook = state.now - state.lastLookAt;
   if (sinceLook < settings.minGapMs) return { look: false };
-  const moving = state.hands ? state.hands.moving : state.now - state.lastMotionAt < settings.stillMs;
+  const moving = state.cue ? state.cue.moving : state.now - state.lastMotionAt < settings.stillMs;
   // A mistake waiting for confirmation is looked at again after the gap, moving or not: the second
   // look decides whether to correct, so it must not wait for the slower moving pace.
   if (state.mistakePending) return { look: true, trigger: 'CONFIRM', moving };
-  if (state.hands?.covering) return { look: false };
+  if (state.cue?.covering) return { look: false };
 
   if (!moving) {
     if (state.changedShare > settings.changeShare) return { look: true, trigger: 'CHANGE', moving };

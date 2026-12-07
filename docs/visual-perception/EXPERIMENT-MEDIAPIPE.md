@@ -157,3 +157,57 @@ GL-TEST-01.
 
 Merge only if the replay on real clips meets the criteria above. Even then, keep `pixel` as the
 default. OpenCV.js remains out of scope.
+
+---
+
+# Step 3: optical flow and camera motion (`NEXT_PUBLIC_PERCEPTION_SIGNALS=flow`)
+
+**Question:** can sparse optical flow do better than pixel differences in two ways? First, by
+catching small movements in the scene that the mean grey change misses. Second, by not taking a
+moved camera for a new state?
+
+**Built in plain TypeScript.** This adds no dependency and no download, and every part is
+unit-tested. OpenCV.js remains an option if the replay shows this implementation is not good enough.
+
+| File | Role |
+|---|---|
+| `flow.ts` | Image pyramid, Shi–Tomasi corners, pyramidal Lucas–Kanade with a forward-backward check |
+| `motion.ts` | RANSAC similarity model of the camera (shift, rotation, zoom). Per-frame motion: camera displacement, share and speed of points moving on their own, direction, region, lost share. `MotionSummary` over time: active time, path, net direction, reversals (a repetition proxy) |
+| `flowSignals.ts` | `FlowTracker`: 160×120 grey frames at about 10 fps, between heartbeat samples too. Returns a cue: `moving` (camera moved, a part moved, or many points were lost, within the last 600 ms) and `shift` (camera drift in thumbnail pixels) |
+| `change.ts` | `changedShare` can centre its ±3 px search on a known drift. A drift too large to compare counts as a change |
+| `heartbeat.ts` | Adds up the drift since the observed frame and uses the compensated share for looks. Boxes still use the uncompensated share, because they need the same view |
+| `signals.ts`, `schedule.ts` | The hand cue is generalised to `SignalCue { moving, covering, shift? }`. `nextLook` still takes one optional input (`cue`) |
+
+Settings: `NEXT_PUBLIC_FLOW_FPS` (10), `NEXT_PUBLIC_FLOW_LOCAL_SHARE` (0.08) and
+`NEXT_PUBLIC_FLOW_STILL_MS` (600). A blank view with nothing to track gives no cue, so the pixel
+rules decide. The `MotionSummary` since each look is logged in the replay (`looks[].motion`). It is
+**not sent** to `/observe`: that is step 5 and needs approval, because it changes the API.
+
+The replay harness now runs `pixel`, `flow` and `hands` on the same clip. Flow tracks every 100 ms of
+clip time, and the heartbeat still samples every 400 ms.
+
+What a clip set should show (to fill in):
+
+| Metric | pixel | flow | Criterion |
+|---|---|---|---|
+| Looks / action | – | – | −25% |
+| Wasted looks on a clip with only camera movement | – | – | fewer |
+| Mid-action looks | – | – | fewer, not more |
+| Actions covered | – | – | no decrease |
+| Delay from action end to look | – | – | no worse (flow settles at 0.6 s, pixel at 1.5 s) |
+| Flow ms/frame (laptop, visible tab) | n/a | – | < 15 ms at 10 fps |
+
+**Review fixes and known limits** (independent review of step 3):
+
+- Drift compensation only ever *lowers* the change share (`min` of plain and compensated). A large
+  textured hand that RANSAC takes for the camera therefore cannot invent a change.
+- In flow mode, pixel motion in a sample still counts as moving (`withPixels`). A hand over a plain
+  surface leaves no tracks to follow.
+- Known limits:
+  - Drift is not added up when no camera model is found (fast pan, more than 40% of points lost),
+    which can cause extra looks.
+  - A "Look now" between two samples can be off by up to 400 ms of drift.
+  - With 3 pyramid levels on 160×120, flow follows at most about 15–25 px of movement between
+    frames. Faster movement shows up as lost points, which also counts as moving.
+- Measured in Node: tracking 60 points on 160×120 takes about 3.7 ms per frame pair. That excludes
+  reading the frame from the video. Browser numbers still need a visible run.

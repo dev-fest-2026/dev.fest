@@ -21,6 +21,7 @@ import { attemptKeys, useAiUsage, useObserveStep } from '@/lib/attempts';
 import { measureQuality } from '../camera/quality';
 import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
+import { flowSettingsFromEnv, readGray, startFlowSignals } from './flowSignals';
 import { startHandSignals } from './handLandmarker';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { overlayBoxes } from './overlay';
@@ -36,18 +37,11 @@ import type { VoiceControl } from './useVoice';
  * approves.
  */
 const SETTINGS = lookSettingsFromEnv();
-/** EXPERIMENT (signals.ts): `pixel` by default; `hands` lazy-loads MediaPipe hand landmarks. */
+/** EXPERIMENT (signals.ts): `pixel` by default; `hands` lazy-loads MediaPipe, `flow` runs optical flow. */
 const SIGNALS = signalSourceFromEnv();
 
 export function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
-  canvas.width = THUMB_W;
-  canvas.height = THUMB_H;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(video, 0, 0, THUMB_W, THUMB_H);
-  const { data } = ctx.getImageData(0, 0, THUMB_W, THUMB_H);
-  const out = new Float32Array(THUMB_W * THUMB_H);
-  for (let i = 0; i < out.length; i++) out[i] = 0.299 * data[i * 4]! + 0.587 * data[i * 4 + 1]! + 0.114 * data[i * 4 + 2]!;
-  return out;
+  return readGray(video, canvas, THUMB_W, THUMB_H);
 }
 
 function jpeg(video: HTMLVideoElement, maxWidth: number, quality: number): Promise<Blob | null> {
@@ -123,7 +117,13 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   useEffect(() => {
     if (!open || !camera.ready) return;
     const canvas = document.createElement('canvas');
-    const hands = SIGNALS === 'hands' ? startHandSignals(() => videoRef.current, handSettingsFromEnv()) : null;
+    const getVideo = () => videoRef.current;
+    const signals =
+      SIGNALS === 'hands'
+        ? startHandSignals(getVideo, handSettingsFromEnv())
+        : SIGNALS === 'flow'
+          ? startFlowSignals(getVideo, flowSettingsFromEnv())
+          : null;
     const hb = new Heartbeat(stepId.current, SETTINGS, {
       now: Date.now,
       sample: () => {
@@ -141,7 +141,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
       observe,
-      hands: hands?.cue,
+      signals: signals?.cue,
       onBusy: setLooking,
       onScene: setSceneMatches,
       onSkipped: (reason, moving) => {
@@ -181,7 +181,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       hb.stop();
-      hands?.close();
+      signals?.close();
       heartbeat.current = null;
     };
   }, [open, camera.ready, observe, qc, speech, videoRef]);

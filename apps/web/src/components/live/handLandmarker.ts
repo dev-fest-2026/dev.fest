@@ -1,4 +1,4 @@
-import { HandTracker, type HandCue, type Hands, type HandSettings } from './signals';
+import { HandTracker, type Hands, type HandSettings, type SignalCue } from './signals';
 
 /**
  * EXPERIMENT: MediaPipe Hand Landmarker (VIDEO mode), loaded only when NEXT_PUBLIC_PERCEPTION_SIGNALS
@@ -68,7 +68,7 @@ export function startHandSignals(video: () => HTMLVideoElement | null, settings:
     (error: unknown) => console.warn('[hands] not available, pixel rules only:', error),
   );
   return {
-    cue(now: number): HandCue | undefined {
+    cue(now: number): SignalCue | undefined {
       const v = video();
       if (!detector || !v?.videoWidth) return undefined;
       return tracker.update(detector.detect(v, now), now);

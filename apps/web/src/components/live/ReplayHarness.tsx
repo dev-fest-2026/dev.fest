@@ -7,6 +7,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import type { ObservationResult } from '@guidelens/shared';
 import { measureQuality } from '../camera/quality';
+import { FLOW_H, FLOW_W, flowSettingsFromEnv, FlowTracker, readGray } from './flowSignals';
 import { loadHandDetector, type HandDetector } from './handLandmarker';
 import { Heartbeat, SAMPLE_MS } from './heartbeat';
 import { sample } from './LiveGuide';
@@ -16,7 +17,8 @@ import { handSettingsFromEnv, HandTracker, type SignalSource } from './signals';
 
 /**
  * EXPERIMENT (dev only): replays a local clip through the real Heartbeat with each signal source,
- * Gemini mocked, on a simulated clock (one sample per 400 ms of clip time). Clips stay on this machine:
+ * Gemini mocked, on a simulated clock (one sample per 400 ms of clip time; flow also tracks the frames
+ * in between at its own rate). Clips stay on this machine:
  * pick a file, or put it in public/replay/ (git-ignored) and open /dev/replay?clip=/replay/name.mp4.
  * Mark each action by holding Space while the clip plays (or type "2-3.5, 6-7.2").
  */
@@ -28,6 +30,8 @@ interface Run {
   /** Mean and max time of one heartbeat sample (thumbnail, change detection, hands if on). */
   tickMs: { mean: number; max: number };
   hands?: ReturnType<HandDetector['stats']>;
+  /** Flow: frames tracked and time per frame (grey frame + tracking + camera model). */
+  flow?: { frames: number; meanMs: number; maxMs: number };
 }
 
 /** Lets pending promise callbacks run; a MessageChannel task is not throttled in a hidden tab. */
@@ -58,7 +62,11 @@ async function replay(
   detector: HandDetector | null,
 ): Promise<Run> {
   const canvas = document.createElement('canvas');
-  const tracker = new HandTracker(handSettingsFromEnv());
+  const hands = new HandTracker(handSettingsFromEnv());
+  const flowSettings = flowSettingsFromEnv();
+  const flow = source === 'flow' ? new FlowTracker(flowSettings) : null;
+  const flowCanvas = document.createElement('canvas');
+  const flowCost = { frames: 0, total: 0, max: 0 };
   const looks: ReplayLook[] = [];
   const open: { due: number; answer: () => void }[] = [];
   let now = 0;
@@ -75,7 +83,8 @@ async function replay(
     observe: (req) =>
       new Promise<ObservationResult>((resolve) => {
         const at = now / 1000;
-        looks.push({ at, trigger: req.trigger, moving: req.moving });
+        looks.push({ at, trigger: req.trigger, moving: req.moving, motion: flow?.summary.summary() });
+        flow?.summary.reset();
         const sawAction = actions.some((a) => a.end > lastAnsweredAt && a.end <= at);
         lastAnsweredAt = at;
         open.push({
@@ -98,13 +107,30 @@ async function replay(
     onSkipped: () => skipped++,
     onError: () => {},
     onScene: () => {},
-    hands: detector ? (at) => tracker.update(detector.detect(video, at), at) : undefined,
+    signals: flow
+      ? (at) => flow.cue(at)
+      : detector && source === 'hands'
+        ? (at) => hands.update(detector.detect(video, at), at)
+        : undefined,
   });
   const end = await duration(video);
+  // Flow tracks every frame at its own rate (rounded up so frames divide SAMPLE_MS); the heartbeat
+  // samples every SAMPLE_MS.
+  const step = flow ? SAMPLE_MS / Math.ceil((SAMPLE_MS * flowSettings.fps) / 1000) : SAMPLE_MS;
 
   let total = 0, max = 0, ticks = 0;
-  for (now = 0; now <= end * 1000; now += SAMPLE_MS) {
+  for (let t = 0; t <= end * 1000 + 1e-6; t += step) {
+    now = t;
     await seek(video, now / 1000);
+    if (flow) {
+      const t0 = performance.now();
+      flow.process({ data: readGray(video, flowCanvas, FLOW_W, FLOW_H), w: FLOW_W, h: FLOW_H }, now);
+      const ms = performance.now() - t0;
+      flowCost.frames++;
+      flowCost.total += ms;
+      flowCost.max = Math.max(flowCost.max, ms);
+    }
+    if (Math.abs(t / SAMPLE_MS - Math.round(t / SAMPLE_MS)) > 1e-6) continue;
     for (const o of open.filter((x) => x.due <= now)) {
       open.splice(open.indexOf(o), 1);
       o.answer();
@@ -119,8 +145,15 @@ async function replay(
     await flush();
   }
   hb.stop();
-  const hands = detector?.stats();
-  return { source, score: scoreReplay(looks, actions, end), looks, skipped, tickMs: { mean: total / ticks, max }, hands };
+  return {
+    source,
+    score: scoreReplay(looks, actions, end),
+    looks,
+    skipped,
+    tickMs: { mean: total / ticks, max },
+    hands: source === 'hands' ? detector?.stats() : undefined,
+    flow: flow ? { frames: flowCost.frames, meanMs: flowCost.total / Math.max(1, flowCost.frames), maxMs: flowCost.max } : undefined,
+  };
 }
 
 function mediapipeBytes() {
@@ -184,6 +217,8 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       v.pause();
       setBusy('pixel');
       const results = [await replay(v, 'pixel', actions, Number(latency), null)];
+      setBusy('flow');
+      results.push(await replay(v, 'flow', actions, Number(latency), null));
       setBusy('loading hand model');
       const detector = await loadHandDetector(delegate);
       setBusy('hands');
@@ -202,7 +237,7 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
 
   return (
     <Stack spacing={2} sx={{ p: 2, maxWidth: 900 }}>
-      <Typography variant="h5">Replay: pixel vs hands (experiment, Gemini mocked)</Typography>
+      <Typography variant="h5">Replay: pixel vs flow vs hands (experiment, Gemini mocked)</Typography>
       <Button component="label" variant="outlined" sx={{ alignSelf: 'start' }}>
         Choose clip (stays on this computer)
         <input
@@ -234,7 +269,7 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       {runs.length > 0 && (
         <pre style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>
           {runs
-            .map((r) => `${r.source}: ${JSON.stringify(r.score)}\n  skipped ${r.skipped}, tick ${r.tickMs.mean.toFixed(1)}/${r.tickMs.max.toFixed(1)} ms${r.hands ? `, hands ${JSON.stringify(r.hands)}` : ''}\n  looks ${r.looks.map((l) => `${l.at.toFixed(1)}${l.trigger[0]}`).join(' ')}`)
+            .map((r) => `${r.source}: ${JSON.stringify(r.score)}\n  skipped ${r.skipped}, tick ${r.tickMs.mean.toFixed(1)}/${r.tickMs.max.toFixed(1)} ms${r.hands ? `, hands ${JSON.stringify(r.hands)}` : ''}${r.flow ? `, flow ${JSON.stringify(r.flow)}` : ''}\n  looks ${r.looks.map((l) => `${l.at.toFixed(1)}${l.trigger[0]}`).join(' ')}`)
             .join('\n')}
         </pre>
       )}

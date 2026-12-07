@@ -254,10 +254,10 @@ describe('heartbeat controller', () => {
     expect(t.deps.onScene).toHaveBeenLastCalledWith(true);
   });
 
-  it('EXPERIMENT: a hand cue is read every sample; moving hands hold back a CHANGE look', async () => {
+  it('EXPERIMENT: a signal cue is read every sample; movement holds back a CHANGE look', async () => {
     const t = setup();
     let moving = true;
-    t.deps.hands = vi.fn(() => ({ moving, covering: false }));
+    t.deps.signals = vi.fn(() => ({ moving, covering: false }));
     await wait(SAMPLE_MS); // baseline
     t.show(CHANGED);
     await wait(SETTINGS.minGapMs + 4 * SAMPLE_MS);
@@ -265,9 +265,35 @@ describe('heartbeat controller', () => {
     moving = false;
     await wait(SAMPLE_MS);
     expect(t.requests.map((r) => r.trigger)).toEqual(['CHANGE']);
-    const calls = vi.mocked(t.deps.hands!).mock.calls.length;
+    const calls = vi.mocked(t.deps.signals!).mock.calls.length;
     await wait(2 * SAMPLE_MS); // a look is in flight: tracking goes on
-    expect(vi.mocked(t.deps.hands!).mock.calls.length).toBe(calls + 2);
+    expect(vi.mocked(t.deps.signals!).mock.calls.length).toBe(calls + 2);
+  });
+
+  it('EXPERIMENT: a view moved by a known camera drift is not a change; boxes still hide', async () => {
+    const t = setup();
+    t.deps.signals = vi.fn(() => ({ moving: false, covering: false }));
+    await wait(SAMPLE_MS); // baseline
+    const shifted = new Float32Array(THUMB_W * THUMB_H);
+    for (let y = 0; y < THUMB_H; y++)
+      for (let x = 0; x < THUMB_W; x++) shifted[y * THUMB_W + x] = STILL[y * THUMB_W + Math.max(0, x - 6)]!;
+    t.deps.signals = vi.fn().mockReturnValueOnce({ moving: false, covering: false, shift: { dx: 6, dy: 0 } }).mockReturnValue({ moving: false, covering: false });
+    t.show(shifted);
+    await wait(SETTINGS.minGapMs + 2 * SAMPLE_MS);
+    expect(t.requests.filter((r) => r.trigger === 'CHANGE')).toHaveLength(0);
+    expect(t.deps.onScene).toHaveBeenLastCalledWith(false);
+  });
+
+  it('EXPERIMENT: with withPixels, pixel motion counts as moving even when the cue says still', async () => {
+    const t = setup();
+    t.deps.signals = vi.fn(() => ({ moving: false, covering: false, withPixels: true }));
+    await wait(SAMPLE_MS); // baseline
+    // Alternate two frames that differ strongly: pixels keep moving, the cue never does.
+    let flip = false;
+    const timer = setInterval(() => t.show((flip = !flip) ? CHANGED : STILL), SAMPLE_MS);
+    await wait(SETTINGS.minGapMs + 4 * SAMPLE_MS);
+    clearInterval(timer);
+    expect(t.requests.filter((r) => r.trigger === 'CHANGE')).toHaveLength(0);
   });
 
   it('a frame not worth sending costs no request', async () => {

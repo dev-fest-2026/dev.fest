@@ -13,6 +13,8 @@ export interface ReplayLook {
   at: number;
   trigger: string;
   moving: boolean;
+  /** Flow source: local movement since the previous look (motion.ts MotionSummary), for logs. */
+  motion?: unknown;
 }
 
 export interface ReplayScore {
