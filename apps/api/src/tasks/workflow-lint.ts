@@ -47,6 +47,10 @@ export function lintWorkflow(steps: LintStep[], ctx: LintContext): WorkflowIssue
       else if (depPosition >= n) blocking(n, `Step ${n} can only depend on earlier steps (not step ${depPosition})`);
     }
 
+    for (const [check, mistake] of sameRulePairs(step.manualChecks, step.commonMistakes)) {
+      warning(n, `Step ${n}: the manual check "${check}" and the common mistake "${mistake}" look like the same rule. Keep it in one list.`);
+    }
+
     if (!step.expectedResult?.trim()) warning(n, `Step ${n} has no expected result`);
     if (ctx.sourcePageCount !== null) {
       if (step.referencePage === null) warning(n, `Step ${n} has no manual page reference`);
@@ -64,6 +68,40 @@ export function lintWorkflow(steps: LintStep[], ctx: LintContext): WorkflowIssue
   }
   for (const unknown of ctx.unknowns ?? []) warning(null, `Unclear in the manual: ${unknown}`);
   return issues;
+}
+
+// Words that carry no meaning of their own here, including negations: a rule and its opposite
+// ("glue on all dowels" / "dowels without glue") must still match.
+const FILLER = new Set(['that', 'this', 'with', 'without', 'each', 'every', 'from', 'into', 'onto', 'they', 'them',
+  'their', 'there', 'when', 'before', 'after', 'ensure', 'make', 'sure', 'check', 'never', 'always', 'not',
+  'dont', 'does', 'have', 'been', 'being', 'incorrectly', 'correctly', 'properly', 'should', 'must']);
+
+function keyWords(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 3 && !FILLER.has(w))
+      .map((w) => w.replace(/(es|s)$/, '')),
+  );
+}
+
+/**
+ * Manual check / common mistake pairs that share most key words: probably one rule written
+ * twice (a check and its opposite). A hint for the reviewer only, so nothing is removed.
+ */
+export function sameRulePairs(checks: string[], mistakes: string[]): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  for (const check of checks) {
+    const a = keyWords(check);
+    for (const mistake of mistakes) {
+      const b = keyWords(mistake);
+      const shared = [...b].filter((w) => a.has(w)).length;
+      if (shared >= 2 && shared / Math.min(a.size, b.size) >= 0.6) pairs.push([check, mistake]);
+    }
+  }
+  return pairs;
 }
 
 export const blockingMessages = (issues: WorkflowIssue[]) =>

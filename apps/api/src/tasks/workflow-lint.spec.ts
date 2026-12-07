@@ -1,5 +1,5 @@
 import { EMPTY_STEP_KNOWLEDGE } from '@guidelens/shared';
-import { blockingMessages, lintWorkflow, type LintStep } from './workflow-lint.js';
+import { blockingMessages, lintWorkflow, sameRulePairs, type LintStep } from './workflow-lint.js';
 
 const step = (position: number, patch: Partial<LintStep> = {}): LintStep => ({
   ...EMPTY_STEP_KNOWLEDGE,
@@ -74,5 +74,35 @@ describe('lintWorkflow', () => {
 
   it('does not ask for page references when the task has no manual', () => {
     expect(lintWorkflow([step(1, { referencePage: null })], noSource)).toEqual([]);
+  });
+
+  it('warns when a manual check and a common mistake state the same rule (from real model output)', () => {
+    const issues = lintWorkflow(
+      [step(1, { manualChecks: ['Check that glue is applied to all wooden dowels.'], commonMistakes: ['Inserting dowels without glue.'] })],
+      noSource,
+    );
+    expect(issues).toEqual([
+      {
+        severity: 'warning',
+        stepPosition: 1,
+        message:
+          'Step 1: the manual check "Check that glue is applied to all wooden dowels." and the common mistake "Inserting dowels without glue." look like the same rule. Keep it in one list.',
+      },
+    ]);
+    expect(
+      sameRulePairs(['Ensure wall fixings used are rated for at least 25 kg.'], ['Hanging the unit without wall fixings rated for 25 kg.']),
+    ).toHaveLength(1);
+  });
+
+  it('does not flag different rules that share a word', () => {
+    expect(
+      sameRulePairs(
+        ['Each nut was turned about half a turn anticlockwise and is no longer tight'],
+        ['Loosening the nuts after jacking, so the wheel spins', 'Removing the nuts completely at this stage'],
+      ),
+    ).toEqual([]);
+    expect(
+      sameRulePairs(['The hand brake is fully on'], ['Chocking a wheel on the same side as the wheel being removed']),
+    ).toEqual([]);
   });
 });
