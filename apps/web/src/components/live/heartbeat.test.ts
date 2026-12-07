@@ -254,6 +254,22 @@ describe('heartbeat controller', () => {
     expect(t.deps.onScene).toHaveBeenLastCalledWith(true);
   });
 
+  it('EXPERIMENT: a hand cue is read every sample; moving hands hold back a CHANGE look', async () => {
+    const t = setup();
+    let moving = true;
+    t.deps.hands = vi.fn(() => ({ moving, covering: false }));
+    await wait(SAMPLE_MS); // baseline
+    t.show(CHANGED);
+    await wait(SETTINGS.minGapMs + 4 * SAMPLE_MS);
+    expect(t.requests).toHaveLength(0); // pixels settled, hands still moving
+    moving = false;
+    await wait(SAMPLE_MS);
+    expect(t.requests.map((r) => r.trigger)).toEqual(['CHANGE']);
+    const calls = vi.mocked(t.deps.hands!).mock.calls.length;
+    await wait(2 * SAMPLE_MS); // a look is in flight: tracking goes on
+    expect(vi.mocked(t.deps.hands!).mock.calls.length).toBe(calls + 2);
+  });
+
   it('a frame not worth sending costs no request', async () => {
     const t = setup();
     t.deps.capture = async () => ({ skipped: 'blurry' });

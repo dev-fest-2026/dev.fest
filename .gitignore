@@ -27,3 +27,6 @@ docs/visual-perception/photos/*
 !docs/visual-perception/photos/.gitkeep
 # Raw Gemini answers from scripts/eval-vision.mjs --save
 apps/api/vision-results*.json
+
+# MediaPipe experiment assets (apps/web/scripts/mediapipe-assets.mjs): wasm + model, never committed
+apps/web/public/mediapipe/

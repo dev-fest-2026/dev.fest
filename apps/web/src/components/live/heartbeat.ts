@@ -1,6 +1,7 @@
 import type { ObservationPhase, ObservationResult, ObserveTrigger, StepMemory } from '@guidelens/shared';
 import { changedShare, motion, type Thumb } from './change';
 import { nextLook, type LookSettings } from './schedule';
+import type { HandCue } from './signals';
 
 /**
  * Heartbeat controller (guide 04 §4B, ARCHITECTURE §6.3): samples the camera every SAMPLE_MS, asks
@@ -51,6 +52,8 @@ export interface HeartbeatDeps {
   onError: (kind: HeartbeatError, message: string) => void;
   /** The live picture still matches (true) or no longer matches (false) the last observed frame. */
   onScene: (matches: boolean) => void;
+  /** EXPERIMENT (signals.ts): hand cue for this sample; absent in `pixel` mode. */
+  hands?: (now: number) => HandCue | undefined;
 }
 
 const statusOf = (error: unknown) =>
@@ -140,6 +143,7 @@ export class Heartbeat {
     const share = changedShare(this.observed, current);
     this.reportScene(!moving && share <= this.settings.changeShare);
 
+    const hands = this.deps.hands?.(now); // every sample, so hand tracking stays continuous
     if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) return;
     const decision = nextLook(
       {
@@ -150,6 +154,7 @@ export class Heartbeat {
         mistakePending: needsConfirmation(this.memory),
         repeats: this.repeats,
         phase: this.phase,
+        hands,
       },
       this.settings,
     );

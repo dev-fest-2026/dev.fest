@@ -21,9 +21,11 @@ import { attemptKeys, useAiUsage, useObserveStep } from '@/lib/attempts';
 import { measureQuality } from '../camera/quality';
 import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
+import { startHandSignals } from './handLandmarker';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { overlayBoxes } from './overlay';
 import { lookSettingsFromEnv } from './schedule';
+import { handSettingsFromEnv, signalSourceFromEnv } from './signals';
 import type { VoiceControl } from './useVoice';
 
 /**
@@ -34,8 +36,10 @@ import type { VoiceControl } from './useVoice';
  * approves.
  */
 const SETTINGS = lookSettingsFromEnv();
+/** EXPERIMENT (signals.ts): `pixel` by default; `hands` lazy-loads MediaPipe hand landmarks. */
+const SIGNALS = signalSourceFromEnv();
 
-function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
+export function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
   canvas.width = THUMB_W;
   canvas.height = THUMB_H;
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
@@ -119,6 +123,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   useEffect(() => {
     if (!open || !camera.ready) return;
     const canvas = document.createElement('canvas');
+    const hands = SIGNALS === 'hands' ? startHandSignals(() => videoRef.current, handSettingsFromEnv()) : null;
     const hb = new Heartbeat(stepId.current, SETTINGS, {
       now: Date.now,
       sample: () => {
@@ -136,6 +141,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
       observe,
+      hands: hands?.cue,
       onBusy: setLooking,
       onScene: setSceneMatches,
       onSkipped: (reason, moving) => {
@@ -175,6 +181,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       hb.stop();
+      hands?.close();
       heartbeat.current = null;
     };
   }, [open, camera.ready, observe, qc, speech, videoRef]);

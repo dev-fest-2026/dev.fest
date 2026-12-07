@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // MediaPipe experiment assets copied from node_modules (git-ignored).
+    "public/mediapipe/**",
   ]),
 ]);
 
