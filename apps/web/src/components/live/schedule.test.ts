@@ -60,7 +60,7 @@ describe('nextLook (when the heartbeat asks Gemini)', () => {
   });
 
   it('a subtle or gradual change is never ignored for longer than the cap', () => {
-    expect(trigger({ lastLookAt: T - 120_000, repeats: 50, changedShare: 0.004 })).toBe('PERIODIC');
+    expect(trigger({ lastLookAt: T - 120_000, repeats: 50, changedShare: 0.002 })).toBe('PERIODIC');
   });
 
   it('"looks done" waits for the person to check, unless something changes', () => {
@@ -72,6 +72,15 @@ describe('nextLook (when the heartbeat asks Gemini)', () => {
     const moving = { lastMotionAt: T - 200, changedShare: 0.3 };
     expect(trigger({ ...moving, lastLookAt: T - 10_000 })).toBe('wait');
     expect(trigger({ ...moving, lastLookAt: T - 15_000 })).toBe('MOVING moving');
+  });
+
+  it('an action that just ended is looked at after the short priority gap, if the picture changed and settled', () => {
+    const ended = { actionEnded: true, changedShare: 0.02, lastLookAt: T - 2_500 };
+    expect(trigger(ended)).toBe('CHANGE');
+    expect(trigger({ ...ended, lastLookAt: T - 1_500 })).toBe('wait'); // inside the priority gap
+    expect(trigger({ ...ended, changedShare: 0.001 })).toBe('wait'); // nothing new to see
+    expect(trigger({ ...ended, lastMotionAt: T - 300 })).toBe('wait'); // not settled yet
+    expect(trigger({ ...ended, actionEnded: false })).toBe('wait'); // no action: the normal gap
   });
 
   it('settings switch periodic and moving looks off', () => {

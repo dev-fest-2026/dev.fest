@@ -16,7 +16,10 @@ import type { LookSettings } from './schedule';
  *
  * - heartbeat: today's POST /observe (Flash Lite, one frame).
  * - live:      the frame goes into the Live session, "Report now.", the report is posted to
- *              /live/report (validated + decide()). Falls back to /observe after repeated failures.
+ *              /live/report (validated + decide()). When Live is down or too slow, that look is
+ *              answered by /observe (with the evidence frames); after repeated failures /observe
+ *              answers alone for fallbackMs, then Live is tried again. UNCERTAIN is not a failure:
+ *              decide() asks the person for a better view.
  * - shadow:    /observe answers and drives guidance; Live gets the same frame and its report is
  *              posted with the /observe answer for comparison. It is never shown or said.
  */
@@ -38,8 +41,10 @@ export interface LiveSettings {
   sessionScope: 'attempt' | 'step';
   /** Reopen the session after this long, carrying the last observation over as text; 0 = never. */
   rotateMs: number;
-  /** Failed Live looks in a row before falling back to /observe (live mode). */
+  /** Failed Live looks in a row before /observe answers alone for a while (live mode). */
   fallbackAfter: number;
+  /** How long /observe answers alone after repeated Live failures, before Live is tried again. */
+  fallbackMs: number;
   /** Heartbeat pacing while Live answers (cheaper and faster than /observe). */
   look: Pick<LookSettings, 'minGapMs' | 'periodicMs' | 'movingMs'>;
 }
@@ -65,6 +70,7 @@ export function liveSettingsFromEnv(search = ''): LiveSettings {
     reportTimeoutMs: num(process.env.NEXT_PUBLIC_LIVE_REPORT_TIMEOUT_MS, 6000),
     maxAgeMs: num(process.env.NEXT_PUBLIC_LIVE_MAX_AGE_MS, 8000),
     fallbackAfter: num(process.env.NEXT_PUBLIC_LIVE_FALLBACK_AFTER, 3),
+    fallbackMs: num(process.env.NEXT_PUBLIC_LIVE_FALLBACK_MS, 60_000),
     sessionScope: process.env.NEXT_PUBLIC_LIVE_SESSION === 'step' ? 'step' : 'attempt',
     rotateMs: num(process.env.NEXT_PUBLIC_LIVE_ROTATE_MS, 0),
     look: {
@@ -102,12 +108,16 @@ export interface ObserverStats {
   liveReports: number;
   liveFailures: number;
   dropped: number;
+  /** Looks answered by /observe because Live was down or too slow. */
+  fallbackLooks: number;
+  /** /observe is answering alone right now (after repeated Live failures). */
   fellBack: boolean;
 }
 
 export function createObserve(deps: ObserverDeps): Observe {
   const { settings: s } = deps;
-  const stats: ObserverStats = { liveReports: 0, liveFailures: 0, dropped: 0, fellBack: false };
+  const stats: ObserverStats = { liveReports: 0, liveFailures: 0, dropped: 0, fallbackLooks: 0, fellBack: false };
+  let fallbackUntil = 0;
   let contextStep: string | null = null;
   let openedAt = 0;
   let failuresInRow = 0;
@@ -181,10 +191,17 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
   }
 
   const observeApi = (request: ObserveRequest) =>
-    deps.observeApi({ stepId: request.stepId, frame: request.frame, memory: request.memory, trigger: request.trigger, moving: request.moving });
+    deps.observeApi({
+      stepId: request.stepId,
+      frame: request.frame,
+      memory: request.memory,
+      trigger: request.trigger,
+      moving: request.moving,
+      previousFrames: request.previousFrames,
+    });
 
   const observe = (async (request: ObserveRequest) => {
-    if (s.mode === 'heartbeat' || stats.fellBack) return observeApi(request);
+    if (s.mode === 'heartbeat') return observeApi(request);
 
     if (s.mode === 'shadow') {
       const started = deps.now();
@@ -217,22 +234,36 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
       return heartbeat;
     }
 
+    // Live mode. After repeated failures /observe answers alone for a while; then Live again
+    // (the session reconnects on its own meanwhile).
+    if (stats.fellBack) {
+      if (deps.now() < fallbackUntil) return observeApi(request);
+      stats.fellBack = false;
+      failuresInRow = 0;
+      deps.log('live:retry');
+    }
+    let failure: Error;
     try {
       const report = await askLive(request);
-      const result = report && (await postLive(request, report, null, 'live'));
-      failuresInRow = 0;
-      if (result) return result;
-      throw new Error('Live answer arrived too late');
+      if (report) {
+        const result = await postLive(request, report, null, 'live');
+        failuresInRow = 0;
+        return result;
+      }
+      failure = new Error('Live answer arrived too late');
     } catch (e) {
       if ((e as { status?: number }).status) throw e; // API answered (409, 401…): the heartbeat handles it
-      stats.liveFailures++;
-      if (++failuresInRow >= s.fallbackAfter) {
-        stats.fellBack = true;
-        deps.log('live:fallback', (e as Error).message);
-        return observeApi(request);
-      }
-      throw e;
+      failure = e as Error;
     }
+    // Live down or too slow: this look is answered by /observe, never left without guidance.
+    stats.liveFailures++;
+    stats.fallbackLooks++;
+    if (++failuresInRow >= s.fallbackAfter) {
+      stats.fellBack = true;
+      fallbackUntil = deps.now() + s.fallbackMs;
+      deps.log('live:fallback', failure.message);
+    } else deps.log('live:lookFallback', failure.message);
+    return observeApi(request);
   }) as Observe;
   observe.stats = stats;
   return observe;

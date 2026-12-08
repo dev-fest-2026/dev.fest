@@ -14,7 +14,7 @@ const result = (phase: ObservationResult['phase'], tag: string): ObservationResu
   change: null,
   memory: { stepId: STEP, observations: 1, lastState: tag, lastCriteria: { c1: 'NOT_YET' }, streak: null },
 });
-const request = { stepId: STEP, frame: 'F', memory: null, trigger: 'CHANGE' as const, moving: false };
+const request = { stepId: STEP, frame: 'F', memory: null, trigger: 'CHANGE' as const, moving: false, previousFrames: [] };
 
 function make(mode: LiveSettings['mode'], over: Partial<LiveSettings> = {}) {
   const settings = { ...liveSettingsFromEnv(), mode, settleMs: 1000, ...over };
@@ -94,11 +94,28 @@ describe('observer modes', () => {
     await vi.waitFor(() => expect(observe.stats.liveFailures).toBe(1));
   });
 
-  it('drops a report that arrives too late', async () => {
+  it('a report that arrives too late is dropped and the look is answered by /observe', async () => {
     const { observe, deps } = make('live', { maxAgeMs: 500, fallbackAfter: 9 });
-    await expect(observe(request)).rejects.toThrow('too late');
+    expect((await observe(request)).observedState).toBe('heartbeat');
     expect(deps.reportApi).not.toHaveBeenCalled();
     expect(observe.stats.dropped).toBe(1);
+    expect(observe.stats.fallbackLooks).toBe(1);
+  });
+
+  it('/observe gets the evidence frames, in every mode', async () => {
+    const previousFrames = [{ frame: 'K'.repeat(100), secondsAgo: 2 }];
+    for (const mode of ['heartbeat', 'shadow'] as const) {
+      const { observe, deps } = make(mode);
+      await observe({ ...request, previousFrames });
+      expect(deps.observeApi).toHaveBeenCalledWith(expect.objectContaining({ previousFrames }));
+    }
+  });
+
+  it('UNCERTAIN from Live is an answer, not a failure: no fallback', async () => {
+    const { observe, deps } = make('live', { fallbackAfter: 1 });
+    deps.reportApi.mockResolvedValue(result('UNCERTAIN', 'live'));
+    expect((await observe(request)).phase).toBe('UNCERTAIN');
+    expect(deps.observeApi).not.toHaveBeenCalled();
   });
 
   it('never posts a report for a step the attempt already left', async () => {
@@ -108,12 +125,19 @@ describe('observer modes', () => {
     expect(deps.session.report).not.toHaveBeenCalled();
   });
 
-  it('falls back to /observe after repeated Live failures', async () => {
-    const { observe, deps } = make('live', { fallbackAfter: 2 });
+  it('Live down: each look answered by /observe; after repeated failures /observe alone, then Live again', async () => {
+    const { observe, deps } = make('live', { fallbackAfter: 2, fallbackMs: 60_000 });
     deps.session.report.mockRejectedValue(new Error('down'));
-    await expect(observe(request)).rejects.toThrow('down');
+    expect((await observe(request)).observedState).toBe('heartbeat');
+    expect(observe.stats.fellBack).toBe(false);
     expect((await observe(request)).observedState).toBe('heartbeat');
     expect(observe.stats.fellBack).toBe(true);
+    await observe(request);
+    expect(deps.session.report).toHaveBeenCalledTimes(2); // paused: Live not asked
+    deps.now.mockReturnValue(61_000);
+    deps.session.report.mockResolvedValue({ args: { a: 1 }, latencyMs: 1000, framesSent: 1, totalTokens: 50 });
+    expect((await observe(request)).observedState).toBe('live');
+    expect(observe.stats.fellBack).toBe(false);
   });
 
   it('API errors (409, 401…) go to the heartbeat, not the fallback', async () => {

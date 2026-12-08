@@ -99,3 +99,20 @@ python apps/api/scripts/live-eval/score.py --summary r.jsonl
 ```
 
 Ground truth in `score.py` covers only the four finger and camera clips. New clips need new entries there.
+
+## Combined branch (`experiment/combined-perception`)
+
+Method 1 (`claude/perception-eval-progressive`: tremor-proof motion threshold, drift-tolerant change
+test, change-driven evidence keyframes, multi-frame `/observe`) merged with the Live observer. One
+heartbeat and one evidence buffer serve both:
+
+- **heartbeat**: `/observe` with the evidence frames (Method 1).
+- **shadow**: `/observe` (with evidence frames) drives guidance; Live is asked about the same frame
+  at the same moment and only logged (`capturedAt` on every Live line). Use this for the comparison.
+- **live**: Live answers (1 fps stream, session recovery). A Live look that fails or takes longer
+  than 6 s (report) / 8 s (age) is answered by `/observe` with the evidence frames; after 3 in a row,
+  `/observe` answers alone for 60 s, then Live is tried again. UNCERTAIN is an answer, not a
+  failure: the person is asked for a better view.
+
+`decide()`, `/verify` and step progression are unchanged, apart from Method 1's I4 (no-change
+strings such as "Nothing changed" are not counted as actions).

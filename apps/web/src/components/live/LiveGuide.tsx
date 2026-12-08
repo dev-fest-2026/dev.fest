@@ -143,6 +143,13 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         const blob = await jpeg(video, 640, 0.75);
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
+      // Evidence of the action between looks: smaller, and no quality gate (a blurred hand still shows motion).
+      keyframe: async () => {
+        const video = videoRef.current;
+        if (!video?.videoWidth) return null;
+        const blob = await jpeg(video, 480, 0.7);
+        return blob ? base64(blob) : null;
+      },
       observe: observeFn,
       onBusy: setLooking,
       onScene: setSceneMatches,
@@ -262,7 +269,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
                 size="small"
                 variant="outlined"
                 color={observer.stats?.fellBack ? 'warning' : 'info'}
-                label={`Observer: ${observer.settings.mode}${observer.stats ? ` · Live ${observer.stats.liveReports} ok / ${observer.stats.liveFailures} failed${observer.stats.fellBack ? ' · fell back' : ''}` : ''}`}
+                label={`Observer: ${observer.settings.mode}${observer.stats ? ` · Live ${observer.stats.liveReports} ok / ${observer.stats.liveFailures} failed${observer.stats.fallbackLooks ? ` · ${observer.stats.fallbackLooks} by /observe` : ''}${observer.stats.fellBack ? ' (Live paused)' : ''}` : ''}`}
               />
             )}
             {used && (
