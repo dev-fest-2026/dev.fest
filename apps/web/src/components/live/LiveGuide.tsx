@@ -23,7 +23,9 @@ import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { overlayBoxes } from './overlay';
+import { lookSettingsFor } from './observer';
 import { lookSettingsFromEnv } from './schedule';
+import { useObserver } from './useObserver';
 import type { VoiceControl } from './useVoice';
 
 /**
@@ -111,15 +113,21 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   const qc = useQueryClient();
   const { voice: speech, speaking } = voice;
 
+  // EXPERIMENT: who answers the heartbeat's looks (heartbeat / live / shadow, see observer.ts).
+  const observer = useObserver(attemptId, open && camera.ready, observe);
+  const observeFn = observer.observe;
+  const stream = observer.stream;
+  const settings = lookSettingsFor(SETTINGS, observer.settings);
+
   const heartbeat = useRef<Heartbeat | null>(null);
   const stepId = useRef(step.id);
   const adviceSaid = useRef<TaggedAdvice | null>(null);
 
   // The heartbeat runs while the camera is open; it is stopped (late answers dropped) when it closes.
   useEffect(() => {
-    if (!open || !camera.ready) return;
+    if (!open || !camera.ready || !observeFn) return;
     const canvas = document.createElement('canvas');
-    const hb = new Heartbeat(stepId.current, SETTINGS, {
+    const hb = new Heartbeat(stepId.current, settings, {
       now: Date.now,
       sample: () => {
         const video = videoRef.current;
@@ -135,7 +143,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         const blob = await jpeg(video, 640, 0.75);
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
-      observe,
+      observe: observeFn,
       onBusy: setLooking,
       onScene: setSceneMatches,
       onSkipped: (reason, moving) => {
@@ -177,7 +185,21 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       hb.stop();
       heartbeat.current = null;
     };
-  }, [open, camera.ready, observe, qc, speech, videoRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settings are fixed per page load
+  }, [open, camera.ready, observeFn, qc, speech, videoRef]);
+
+  // EXPERIMENT: optional extra frames into the Live session between looks (NEXT_PUBLIC_LIVE_STREAM_MS).
+  useEffect(() => {
+    const ms = observer.settings.streamMs;
+    if (!open || !camera.ready || observer.settings.mode === 'heartbeat' || ms <= 0 || checking) return;
+    const timer = setInterval(async () => {
+      const video = videoRef.current;
+      if (!video?.videoWidth || document.hidden) return;
+      const blob = await jpeg(video, 640, 0.7);
+      if (blob) stream(await base64(blob));
+    }, ms);
+    return () => clearInterval(timer);
+  }, [open, camera.ready, checking, observer.settings, stream, videoRef]);
 
   // Pause reasons follow the page: a check, watching off, a line being said (guide H6).
   useEffect(() => {
@@ -187,7 +209,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
     set('check', checking);
     set('off', !auto);
     set('speech', speaking);
-  }, [checking, auto, speaking, open, camera.ready]);
+  }, [checking, auto, speaking, open, camera.ready, observeFn]);
 
   // A new step: clean memory, late answers for the old step dropped.
   useEffect(() => {
@@ -233,6 +255,14 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
                     Voice
                   </Stack>
                 }
+              />
+            )}
+            {observer.settings.mode !== 'heartbeat' && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={observer.stats?.fellBack ? 'warning' : 'info'}
+                label={`Observer: ${observer.settings.mode}${observer.stats ? ` · Live ${observer.stats.liveReports} ok / ${observer.stats.liveFailures} failed${observer.stats.fellBack ? ' · fell back' : ''}` : ''}`}
               />
             )}
             {used && (

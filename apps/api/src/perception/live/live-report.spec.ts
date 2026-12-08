@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { acceptReport, FrameGate, liveToolDeclaration } from './live-report.js';
+import type { PerceptionModelOutput } from '@guidelens/shared';
+import { acceptReport, guardCriteria, liveToolDeclaration } from './live-report.js';
 
 const valid = {
   visibility: 'GOOD',
@@ -12,20 +13,43 @@ const valid = {
   mistake: null,
   viewRequest: null,
 };
-const ctx = { requestedGeneration: 1, currentGeneration: 1, requestedAt: 0, now: 1000, maxAgeMs: 5000 };
 
 describe('acceptReport', () => {
   it('accepts a valid fresh report', () => {
-    expect(acceptReport(valid, ctx).ok).toBe(true);
-  });
-  it('rejects a report for a previous step', () => {
-    expect(acceptReport(valid, { ...ctx, currentGeneration: 2 })).toMatchObject({ ok: false, reason: 'STALE_STEP' });
+    expect(acceptReport(valid, 1000, 5000).ok).toBe(true);
   });
   it('rejects a late report', () => {
-    expect(acceptReport(valid, { ...ctx, now: 9000 })).toMatchObject({ ok: false, reason: 'TOO_OLD' });
+    expect(acceptReport(valid, 9000, 5000)).toMatchObject({ ok: false, reason: 'TOO_OLD' });
   });
   it('rejects an out-of-enum value (Live returned "WAITING" in the experiment)', () => {
-    expect(acceptReport({ ...valid, activity: 'WAITING' }, ctx)).toMatchObject({ ok: false, reason: 'INVALID' });
+    expect(acceptReport({ ...valid, activity: 'WAITING' }, 0, 5000)).toMatchObject({ ok: false, reason: 'INVALID' });
+  });
+  it('rejects a missing field', () => {
+    const { criteria: _c, ...rest } = valid;
+    expect(acceptReport(rest, 0, 5000)).toMatchObject({ ok: false, reason: 'INVALID' });
+  });
+});
+
+describe('guardCriteria', () => {
+  const base = valid as PerceptionModelOutput;
+  it('downgrades SATISFIED whose own evidence says it does not hold', () => {
+    const r = guardCriteria({ ...base, criteria: [{ criterionId: 'c2', status: 'SATISFIED', evidence: 'The index finger is not raised.' }] });
+    expect(r.report.criteria[0]!.status).toBe('NOT_VISIBLE');
+    expect(r.flags).toEqual(['NEGATED_EVIDENCE:c2']);
+  });
+  it('keeps SATISFIED with positive evidence (closed fingers can be part of the condition)', () => {
+    const r = guardCriteria({ ...base, criteria: [{ criterionId: 'c2', status: 'SATISFIED', evidence: 'Index raised, other fingers closed.' }] });
+    expect(r.flags).toEqual([]);
+    expect(r.report.criteria[0]!.status).toBe('SATISFIED');
+  });
+  it('treats VIOLATED during ongoing work as unfinished, not a mistake', () => {
+    const r = guardCriteria({ ...base, activity: 'WORKING', criteria: [{ criterionId: 'c1', status: 'VIOLATED', evidence: 'thumb down' }] });
+    expect(r.report.criteria[0]!.status).toBe('NOT_YET');
+    expect(r.flags).toEqual(['VIOLATED_WHILE_WORKING:c1']);
+  });
+  it('keeps VIOLATED on a settled scene', () => {
+    const r = guardCriteria({ ...base, activity: 'IDLE', criteria: [{ criterionId: 'c1', status: 'VIOLATED', evidence: 'thumb down' }] });
+    expect(r.report.criteria[0]!.status).toBe('VIOLATED');
   });
 });
 
@@ -35,22 +59,5 @@ describe('liveToolDeclaration', () => {
     expect(d.name).toBe('report_observation');
     expect(d.parametersJsonSchema).toMatchObject({ type: 'object' });
     expect(d.parametersJsonSchema).not.toHaveProperty('$schema');
-  });
-});
-
-describe('FrameGate', () => {
-  it('sends nothing for a still scene and respects the gap', () => {
-    const g = new FrameGate({ minFrameGapMs: 3000, minPromptGapMs: 3000 });
-    expect(g.sendFrame(0, false, false)).toBe(false);
-    expect(g.sendFrame(0, true, false)).toBe(true);
-    expect(g.sendFrame(1000, true, false)).toBe(false); // dropped, not queued
-    expect(g.sendFrame(3000, false, true)).toBe(true);
-  });
-  it('keeps at most one unanswered prompt', () => {
-    const g = new FrameGate({ minFrameGapMs: 0, minPromptGapMs: 0 });
-    expect(g.prompt(0)).toBe(true);
-    expect(g.prompt(5000)).toBe(false);
-    g.settle();
-    expect(g.prompt(5000)).toBe(true);
   });
 });

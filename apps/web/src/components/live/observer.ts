@@ -1,0 +1,192 @@
+import type {
+  LiveContext,
+  LiveReportInput,
+  ObservationResult,
+  ObserveStepInput,
+  ObserverMode,
+} from '@guidelens/shared';
+import { OBSERVER_MODES } from '@guidelens/shared';
+import type { ObserveRequest } from './heartbeat';
+import type { LiveReport } from './liveSession';
+import type { LookSettings } from './schedule';
+
+/**
+ * EXPERIMENT: which observer answers the heartbeat's looks. The heartbeat (schedule, single flight,
+ * generations, pauses) is unchanged; only its observe() is swapped:
+ *
+ * - heartbeat: today's POST /observe (Flash Lite, one frame).
+ * - live:      the frame goes into the Live session, "Report now.", the report is posted to
+ *              /live/report (validated + decide()). Falls back to /observe after repeated failures.
+ * - shadow:    /observe answers and drives guidance; Live gets the same frame and its report is
+ *              posted with the /observe answer for comparison. It is never shown or said.
+ */
+export interface LiveSettings {
+  mode: ObserverMode;
+  /** Extra frames into the session between looks (default 1000); 0 = only the looks' frames. */
+  streamMs: number;
+  /**
+   * Wait between a look's frame and "Report now." (the frame is sent again after it). Measured on
+   * replay: with 0 and no stream, a lone frame was often not seen (fresh sessions answered from the
+   * step text: 56/130 correct states); with 1000 ms, 109/130. With the stream on, recent frames are
+   * already there, so the default is 0 then (docs/visual-perception/EXPERIMENT-GEMINI-LIVE.md).
+   */
+  settleMs: number;
+  reportTimeoutMs: number;
+  /** A report older than this when it arrives is dropped (the scene may have moved on). */
+  maxAgeMs: number;
+  /** Failed Live looks in a row before falling back to /observe (live mode). */
+  fallbackAfter: number;
+  /** Heartbeat pacing while Live answers (cheaper and faster than /observe). */
+  look: Pick<LookSettings, 'minGapMs' | 'periodicMs' | 'movingMs'>;
+}
+
+const num = (value: string | undefined, fallback: number) => {
+  const n = Number(value);
+  return value !== undefined && value !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+export const isMode = (v: unknown): v is ObserverMode => OBSERVER_MODES.includes(v as ObserverMode);
+
+/** NEXT_PUBLIC_LIVE_* (literal reads, so Next.js inlines them); `?observer=` overrides the mode. */
+export function liveSettingsFromEnv(search = ''): LiveSettings {
+  const fromUrl = new URLSearchParams(search).get('observer');
+  const fromEnv = process.env.NEXT_PUBLIC_OBSERVER;
+  // Replay: the pixel gate alone left an 11.8 s gap that hid an action; a 1 fps stream between
+  // looks caught it (4/4 runs). 0 turns the stream off.
+  const streamMs = num(process.env.NEXT_PUBLIC_LIVE_STREAM_MS, 1000);
+  return {
+    mode: isMode(fromUrl) ? fromUrl : isMode(fromEnv) ? fromEnv : 'heartbeat',
+    streamMs,
+    settleMs: num(process.env.NEXT_PUBLIC_LIVE_SETTLE_MS, streamMs > 0 ? 0 : 1000),
+    reportTimeoutMs: num(process.env.NEXT_PUBLIC_LIVE_REPORT_TIMEOUT_MS, 6000),
+    maxAgeMs: num(process.env.NEXT_PUBLIC_LIVE_MAX_AGE_MS, 8000),
+    fallbackAfter: num(process.env.NEXT_PUBLIC_LIVE_FALLBACK_AFTER, 3),
+    look: {
+      minGapMs: num(process.env.NEXT_PUBLIC_LIVE_MIN_GAP_MS, 3000),
+      periodicMs: num(process.env.NEXT_PUBLIC_LIVE_PERIODIC_MS, 10_000),
+      movingMs: num(process.env.NEXT_PUBLIC_LIVE_MOVING_MS, 6000),
+    },
+  };
+}
+
+/** Heartbeat settings for a mode: shadow keeps /observe's pacing so the comparison is fair. */
+export function lookSettingsFor(base: LookSettings, live: LiveSettings): LookSettings {
+  return live.mode === 'live' ? { ...base, ...live.look } : base;
+}
+
+export interface ObserverDeps {
+  settings: LiveSettings;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  observeApi: (input: ObserveStepInput) => Promise<ObservationResult>;
+  reportApi: (input: LiveReportInput) => Promise<ObservationResult>;
+  contextApi: () => Promise<LiveContext>;
+  session: {
+    setContext: (text: string) => Promise<void>;
+    sendFrame: (frame: string) => boolean;
+    report: (timeoutMs: number) => Promise<LiveReport>;
+  };
+  log: (event: string, detail?: unknown) => void;
+}
+
+export type Observe = ((request: ObserveRequest) => Promise<ObservationResult>) & { stats: ObserverStats };
+export interface ObserverStats {
+  liveReports: number;
+  liveFailures: number;
+  dropped: number;
+  fellBack: boolean;
+}
+
+export function createObserve(deps: ObserverDeps): Observe {
+  const { settings: s } = deps;
+  const stats: ObserverStats = { liveReports: 0, liveFailures: 0, dropped: 0, fellBack: false };
+  let contextStep: string | null = null;
+  let failuresInRow = 0;
+  /** Shadow Live keeps its own memory chain, so its confirmations work as they would live. */
+  let shadowMemory: ObservationResult['memory'] | null = null;
+
+  /** Frame → session → report → API. Null when Live could not answer in time. */
+  async function liveLook(request: ObserveRequest, shadowOf: LiveReportInput['shadowOf'], mode: 'live' | 'shadow') {
+    if (contextStep !== request.stepId) {
+      const ctx = await deps.contextApi();
+      // The attempt moved on while asking: the heartbeat drops this look anyway.
+      if (ctx.stepId !== request.stepId) throw Object.assign(new Error('Step changed'), { status: 409 });
+      await deps.session.setContext(ctx.text);
+      contextStep = request.stepId;
+    }
+    deps.session.sendFrame(request.frame);
+    if (s.settleMs > 0) {
+      await deps.sleep(s.settleMs);
+      deps.session.sendFrame(request.frame);
+    }
+    const report = await deps.session.report(s.reportTimeoutMs);
+    if (report.latencyMs > s.maxAgeMs) {
+      stats.dropped++;
+      deps.log('live:stale', { latencyMs: report.latencyMs });
+      return null;
+    }
+    stats.liveReports++;
+    return deps.reportApi({
+      stepId: request.stepId,
+      report: report.args,
+      memory: request.memory,
+      trigger: request.trigger,
+      moving: request.moving,
+      mode,
+      latencyMs: report.latencyMs,
+      framesSent: report.framesSent,
+      totalTokens: report.totalTokens,
+      shadowOf,
+    });
+  }
+
+  const observeApi = (request: ObserveRequest) =>
+    deps.observeApi({ stepId: request.stepId, frame: request.frame, memory: request.memory, trigger: request.trigger, moving: request.moving });
+
+  const observe = (async (request: ObserveRequest) => {
+    if (s.mode === 'heartbeat' || stats.fellBack) return observeApi(request);
+
+    if (s.mode === 'shadow') {
+      const started = deps.now();
+      const result = await observeApi(request);
+      const shadowOf = {
+        phase: result.phase,
+        change: result.change,
+        observedState: result.observedState.slice(0, 500),
+        criteria: result.memory.lastCriteria,
+        latencyMs: Math.round(deps.now() - started),
+      };
+      // Not awaited and never returned: Live must not steer guidance in shadow mode.
+      const memory = shadowMemory?.stepId === request.stepId ? shadowMemory : null;
+      liveLook({ ...request, memory }, shadowOf, 'shadow').then(
+        (live) => {
+          if (live) shadowMemory = live.memory;
+          deps.log('shadow:pair', { heartbeat: shadowOf, live: live && { phase: live.phase, change: live.change, state: live.observedState } });
+        },
+        (e: Error) => {
+          stats.liveFailures++;
+          deps.log('shadow:liveFailed', e.message);
+        },
+      );
+      return result;
+    }
+
+    try {
+      const result = await liveLook(request, null, 'live');
+      failuresInRow = 0;
+      if (result) return result;
+      throw new Error('Live answer arrived too late');
+    } catch (e) {
+      if ((e as { status?: number }).status) throw e; // API answered (409, 401…): the heartbeat handles it
+      stats.liveFailures++;
+      if (++failuresInRow >= s.fallbackAfter) {
+        stats.fellBack = true;
+        deps.log('live:fallback', (e as Error).message);
+        return observeApi(request);
+      }
+      throw e;
+    }
+  }) as Observe;
+  observe.stats = stats;
+  return observe;
+}

@@ -24,68 +24,44 @@ export function liveToolDeclaration() {
   };
 }
 
-export interface ReportContext {
-  /** Step generation when the report was requested; bumps on every step change or check. */
-  requestedGeneration: number;
-  currentGeneration: number;
-  requestedAt: number;
-  now: number;
-  /** Older answers describe a scene that may have moved on. */
-  maxAgeMs: number;
-}
-
 export type ReportOutcome =
   | { ok: true; data: PerceptionModelOutput }
-  | { ok: false; reason: 'STALE_STEP' | 'TOO_OLD' | 'INVALID'; detail?: string };
+  | { ok: false; reason: 'TOO_OLD' | 'INVALID'; detail?: string };
 
-/** Rejects stale or malformed reports; the caller passes `data` to decide(). */
-export function acceptReport(args: unknown, ctx: ReportContext): ReportOutcome {
-  if (ctx.requestedGeneration !== ctx.currentGeneration) return { ok: false, reason: 'STALE_STEP' };
-  if (ctx.now - ctx.requestedAt > ctx.maxAgeMs) return { ok: false, reason: 'TOO_OLD' };
+/**
+ * Rejects late or malformed reports; the caller passes `data` to decide(). A report for an earlier
+ * step is refused before this (the API compares stepId; the browser drops answers of an old
+ * heartbeat generation), so only the age is checked here.
+ */
+export function acceptReport(args: unknown, ageMs: number, maxAgeMs: number): ReportOutcome {
+  if (ageMs > maxAgeMs) return { ok: false, reason: 'TOO_OLD' };
   const parsed = perceptionModelSchema.safeParse(args);
   if (!parsed.success)
     return { ok: false, reason: 'INVALID', detail: parsed.error.issues[0]?.message };
   return { ok: true, data: parsed.data };
 }
 
-export interface FrameGateSettings {
-  /** Shortest gap between frames sent to the session. Measured: 3 s matched or beat 1 s. */
-  minFrameGapMs: number;
-  /** A report prompt is sent at most this often; at most one is unanswered at any time. */
-  minPromptGapMs: number;
-}
-
-export const DEFAULT_FRAME_GATE: FrameGateSettings = { minFrameGapMs: 3000, minPromptGapMs: 3000 };
-
 /**
- * Backpressure for the stream: frames are dropped, never queued, so an old frame is never sent
- * late. `changed` comes from the existing pixel detector (change.ts): a still scene sends nothing.
+ * Schema-valid is not correct: in the replay, criterion states were wrong in 3/7 reports. These
+ * cheap checks catch the self-contradicting ones; the rest is left to decide()'s confirmations
+ * and to /verify. Each firing is returned as a flag so runs can count them.
  */
-export class FrameGate {
-  private lastFrame = -Infinity;
-  private lastPrompt = -Infinity;
-  private pending = false;
+const NEGATION = /\b(not|no longer|isn't|aren't|cannot|can't|never)\b/i;
 
-  constructor(private readonly s: FrameGateSettings = DEFAULT_FRAME_GATE) {}
-
-  /** Should this camera frame go to the session now? */
-  sendFrame(now: number, changed: boolean, periodicDue: boolean): boolean {
-    if (!changed && !periodicDue) return false;
-    if (now - this.lastFrame < this.s.minFrameGapMs) return false;
-    this.lastFrame = now;
-    return true;
-  }
-
-  /** Ask for a report now? Never while one is unanswered. */
-  prompt(now: number): boolean {
-    if (this.pending || now - this.lastPrompt < this.s.minPromptGapMs) return false;
-    this.pending = true;
-    this.lastPrompt = now;
-    return true;
-  }
-
-  /** A report arrived, or the prompt timed out / the step changed. */
-  settle(): void {
-    this.pending = false;
-  }
+export function guardCriteria(report: PerceptionModelOutput): { report: PerceptionModelOutput; flags: string[] } {
+  const flags: string[] = [];
+  const criteria = report.criteria.map((c) => {
+    // "SATISFIED: the index finger is not raised" — the evidence disagrees with the status.
+    if (c.status === 'SATISFIED' && NEGATION.test(c.evidence)) {
+      flags.push(`NEGATED_EVIDENCE:${c.criterionId}`);
+      return { ...c, status: 'NOT_VISIBLE' as const };
+    }
+    // Work still going on is not a mistake: VIOLATED needs a settled, wrong state.
+    if (c.status === 'VIOLATED' && report.activity === 'WORKING') {
+      flags.push(`VIOLATED_WHILE_WORKING:${c.criterionId}`);
+      return { ...c, status: 'NOT_YET' as const };
+    }
+    return c;
+  });
+  return { report: flags.length ? { ...report, criteria } : report, flags };
 }

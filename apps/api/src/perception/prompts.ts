@@ -52,3 +52,11 @@ export function observeContextText(
     1,
   );
 }
+
+/** EXPERIMENT (Gemini Live observer). */
+export const LIVE_SYSTEM_INSTRUCTION = `${OBSERVE_SYSTEM_INSTRUCTION}
+Live stream rules:
+- You receive camera frames continuously. Answer ONLY by calling report_observation, and only when the user text says "Report now.". Never speak.
+- Judge the newest frame for states; use the frames since your last report for "change": name an action only if you saw it happen across frames.
+- A camera pan, shake or zoom is not an action. Objects that only look moved because the camera moved did not move.
+- The current step is given as JSON in the latest "STEP" message; ignore earlier steps.`;

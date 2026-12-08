@@ -1,100 +1,139 @@
 # Experiment: Gemini Live as the visual perception engine
 
-Branch `experiment/gemini-live-perception`, from `development` @ 5422ae3 (2026-12-08). Nothing is
-merged. The pixel heartbeat, `/observe`, `/verify` and progression are unchanged.
+Branch `experiment/gemini-live-perception`, from `development` @ 5422ae3. Not merged or pushed.
+`/verify`, the rule engine and progression are untouched. How to run it with a camera:
+[LIVE-OBSERVER.md](LIVE-OBSERVER.md).
 
-## What was built
+## 1. What is built
 
-| File | Purpose |
+```
+camera ─► pixel heartbeat (change.ts / schedule.ts, unchanged) ── look ──► observe()   [observer.ts]
+   │                                                                          │
+   └─ 1 fps stream between looks (NEXT_PUBLIC_LIVE_STREAM_MS) ─┐              │ mode
+                                                               ▼              ▼
+                     Live session per attempt (browser, ephemeral token)   heartbeat: POST /observe (Flash Lite)
+                     "STEP {...}" context per step, frame, "Report now."   live:      Live → POST /live/report
+                     ─► report_observation(perceptionModelSchema)          shadow:    /observe answers; Live is only logged
+                                                               │
+                     POST /attempts/:id/live/report ─► stepId == current? ─► acceptReport (age, Zod)
+                                                     ─► guardCriteria ─► decide() (same confirmations) ─► ObservationResult
+"Check my step" ─► /verify ─► rule engine ─► progression           (unchanged; Live never approves)
+```
+
+| Part | File |
 |---|---|
-| `apps/api/scripts/probe-live.mjs` | Streams recorded clip frames into one Live session in real time (raw WebSocket, no new dependency). Logs function-call reports, latency, tokens, bytes. `--cut N` closes and resumes the session; `--contract` uses the existing `perceptionModelSchema` as the tool |
-| `apps/api/src/perception/live/live-report.ts` | `liveToolDeclaration()` (the existing contract as a Live tool), `acceptReport()` (rejects stale-step, late, and schema-invalid reports before `decide()`), `FrameGate` (drop-not-queue frames, at most one unanswered prompt) |
-| `.../live-report.spec.ts` | 7 tests |
+| Token (config locked: model, prompt, tool), step context, report endpoint | `apps/api/src/perception/live/live.controller.ts`, `live.service.ts` |
+| Report gate: age + schema, criterion guard | `apps/api/src/perception/live/live-report.ts` |
+| Live prompt (the `/observe` rules plus stream rules) | `apps/api/src/perception/prompts.ts` (`LIVE_SYSTEM_INSTRUCTION`) |
+| Contracts | `packages/shared/src/live.ts` |
+| Browser session: token, setup, resume handle, goAway, one report at a time, frames dropped while down | `apps/web/src/components/live/liveSession.ts` |
+| Mode switch, settle, stale drop, fallback, shadow pairing | `apps/web/src/components/live/observer.ts`, `useObserver.ts` |
+| Wiring: the heartbeat's `observe` is swapped, plus the optional stream | `apps/web/src/components/live/LiveGuide.tsx` |
+| Replay evaluation | `apps/api/scripts/live-eval/` (`gate_sim.py`, `eval-live.mjs`, `eval-observe.mjs`, `score.py`, `summarize-log.mjs`) |
 
-Frames came from the four replay clips of the CV experiment (`perception-signals-cbde5b`), at 640 px
-JPEG q0.7. They were extracted locally and never committed.
+**Stale and old-step answers cannot reach the current step.** There are four layers:
 
-## Facts from the docs, checked against measurements
+1. The heartbeat drops answers from an old generation (step change, check, stop).
+2. The observer refuses to report if the step context it fetched is for another step.
+3. The browser drops a report older than `NEXT_PUBLIC_LIVE_MAX_AGE_MS`, and the API refuses one older than `LIVE_MAX_REPORT_AGE_MS`.
+4. The API refuses a report whose `stepId` is not the attempt's current step, or one sent while a check is running (409).
 
-| Topic | Docs | Measured (gemini-3.8-live, this key) |
-|---|---|---|
-| Models reachable | – | 3.8-live, 4-live, 3.1-flash-live-preview, 2.5 native-audio, robotics-er-2-streaming |
-| Frames trigger a reply | No, a text/audio prompt is needed | Confirmed. A `Report now.` text prompt every 3 s was answered at a mean of **0.9–1.2 s** (max 3.0 s) |
-| Structured output | No JSON schema. Function calling only | `report_observation` with AUDIO modality works. **Enums are not enforced** (it returned `WAITING`), so Zod is mandatory. The full `perceptionModelSchema` is accepted as `parametersJsonSchema` |
-| Unprompted reports | Proactive audio is on | 9–16 extra tool calls per clip (ignored by the probe; `FrameGate` makes them harmless) |
-| Session resumption | Handle, connection about 10 min | Close then resume took **0.93–0.96 s**, and context was kept (the step sequence continued correctly) |
-| Tokens / bandwidth | – | About 7–19K tokens per 95 s clip at 1 fps (well under 65K TPM). 1.8–3.0 MB per clip at 1 fps; 0.66 MB at 0.33 fps |
-| Missed prompts | – | 1–2 per clip in which a prompt got no report (the probe recorded these) |
+**Wrong criterion states.** Schema validation does not catch these. `guardCriteria` downgrades a
+SATISFIED whose own evidence negates it (to NOT_VISIBLE). It also treats VIOLATED during ongoing
+work as NOT_YET. Both are logged as flags. Everything else relies on `decide()`'s confirmations
+(`LIVE_OBSERVE_CONFIRMATIONS`, default 2) and on `/verify`.
 
-## Results (ground truth = hand-marked actions of the CV experiment)
+## 2. Measured API facts (gemini-3.8-live)
 
-**Clip 2 (98.7 s, 7 marked actions: thumb up and down, thumb, index, middle, ring, little):**
+- Function calling works with AUDIO output. The full `perceptionModelSchema` is accepted as `parametersJsonSchema`. **Enums are not enforced** (it returned `WAITING`).
+- The ephemeral token flow (v1alpha `BidiGenerateContentConstrained?access_token=`) works: setup, tool call and resumption handle were all verified.
+- **Frames alone never trigger a report.** "Report now." is answered in **1.0–1.5 s** (mean per arm).
+- **A lone frame sent right before the prompt is often not seen.** Fresh sessions answered from the step text ("closed fist" while five fingers were up): 56/130 states correct. Waiting 1 s and re-sending the frame gave 109/130.
+- The model makes 0–32 extra tool calls on its own per 100 s. They are answered and ignored.
+- Resumption kept the context; a reconnect took about 0.95 s.
+- **Concurrent sessions share the key's 65K tokens per minute.** With 5 sessions in parallel, 7–15 of about 22 prompts per run went unanswered. Run alone, only 1 did.
+- Tokens: about 12–18K per 100 s session with gated looks and a 1 fps stream, and 26K on the shaky-camera clip. The baseline `/observe` uses about 2.2K per look.
 
-| Arm | Actions named correctly | Wrong labels | Latency |
-|---|---|---|---|
-| Flash Lite snapshot `/observe` (previous experiment) | 2/6 | – | 2.3–9 s |
-| Flash snapshot `/observe` (+ motion evidence) | 3/6 (4/5) | – | 2.3–9 s |
-| **Live, 1 fps stream** | 5/7 (ring missed: no reports at 66–77 s) | 1 ("little finger" said at 77.8 s, contradicted at 81 s) | 1.2 s |
-| **Live, one frame per 3 s, same session** | **6/7** (missed thumb-down) | 0 | 1.2 s |
+## 3. Re-evaluation on comparable inputs
 
-**Clip 1 (30 s, 4 actions) with a forced reconnect at 15 s:** thumb, index, middle and ring were all
-named in order across the reconnect (4/4). Little finger was not separately named.
+**Inputs.** The four replay clips (finger test, camera only, slow camera) were used, with frames at
+2 fps. Ground truth was **checked frame by frame** on contact sheets. Every arm used the same step
+(one step, criteria c1–c5 = thumb … little raised), the same rules and the same tool. Look times
+came from `gate_sim.py`, a Python port of `change.ts` plus `nextLook()` with the Live pacing.
+**Baseline** = today's `/observe` path: Flash Lite, one frame per look, the `decide()` memory
+chain, at the same gated look times.
 
-**Clips 3 and 4 (camera only, no person or hand):** 0 false actions across 61 prompted reports.
-The model answered "not visible" with LOW confidence every time. **`cameraMoved` was never set**,
-except once on clip 1, so the model does not tell camera motion from object motion. It simply did
-not invent an action.
+> **Correction to round 1.** Round 1 credited "thumb raised" at 6 s on clip 2. The frames show a
+> closed fist there; the thumb rises at 18–20 s. On clip 1 every finger was named one step late.
+> The round-1 figures (6/7, 5/7) were inflated, and its conclusion ("session memory, not frame rate")
+> was mostly a frame-timing artifact. See the fresh-session result above.
 
-**Contract run (full `perceptionModelSchema`, step 2 context, 7 reports):** boxes returned (coarse,
-the whole hand). Criterion states were **wrong in 3/7**: c2 SATISFIED with only the thumb up, VIOLATED
-for unfinished work, and "lowered index finger" when it was rising. Per-criterion state is weaker
-than action naming.
+**Clip 2: 98.7 s, 5 scored finger actions, judged states outside action windows.** Rows with 2–3
+runs are summed. Missed reports are excluded from the accuracy figures.
 
-**Uncertainty:** with no hand in frame, it answered LOW / NOT_VISIBLE correctly, with 1
-hallucination: "holding a closed fist" (HIGH) on a stale-frame run where no hand was visible.
+| Arm | Runs | Actions named | Wrong finger | State acc. | False SATISFIED / 100 | False "looks done" / 100 reports | Latency |
+|---|---|---|---|---|---|---|---|
+| **Baseline `/observe` Flash Lite, gated** | 1 | 3/5 | 0 | 0.93 | 6.7 | **14.3** | **9.5 s** |
+| Live dense 1 fps, prompt every 3 s | 2 | 6/10 | 4 | 0.92 | 3.2 | 4.9 | 1.2 s |
+| Live sparse, frame + prompt every 3 s | 2 | 9/10 | 0 | 0.95 | 4.7 | 7.9 | 1.1 s |
+| Live gated (pixel heartbeat only) | 2 | 6/10 | 3 | 0.91 | 2.4 | 2.4 | 1.2 s |
+| **Live gated + 1 fps stream** | 2 | **8/10** | **0** | **0.99** | **0.6** | 2.3 | 1.3 s |
+| Live gated + settle 1 s | 2 | 5/10 | 0 | 0.99 | 0.0 | 0.0 | 1.2 s |
+| Live gated + stream + settle | 3 | 5/15 | 0 | 0.96 | 0.5 | 0.0 | 1.1 s |
+| Live fresh session per look (no memory) | 2 | 0/10 | 1 | 0.53 | 0.0 | 0.0 | 1.3 s |
+| Live fresh + settle 1 s | 1 | 3/5 | 0 | 0.87 | 6.2 | 6.2 | 1.3 s |
 
-## What this shows
+**Clip 1 (30 s, 4 actions, 1 run per arm).** The baseline named 2/4 actions, with a false
+"looks done" rate of 37.5/100 at 6.5 s latency. Live gated + stream + settle named 4/4, with state
+accuracy 1.00 and no false "looks done". Live dense had 50 false SATISFIED per 100: it reported
+fingers before any hand was visible, primed by the step text.
 
-1. **The gain comes from the persistent session, not the frame rate.** One frame every 3 s in a
-   session named more actions than 1 fps (6/7 vs 5/7) at a third of the bandwidth. The session
-   remembers earlier states, so "what changed" works without our text memory.
-2. **The model and the architecture are confounded.** 3.8 Live is a different model from 3.5 Flash
-   (Lite). The sparse arm isolates frame rate but not model strength. An untested control would be
-   3.8 Live answering a fresh session per frame.
-3. **Latency is about 3–8× better** (1.1 s vs 2.3–9 s), and there is no daily request cap.
-4. **Not reliable enough to judge a step.** Criterion states had a 3/7 error rate and enums were
-   not enforced. This confirms the rule: Live may only feed `decide()` (confirmations), never
-   `/verify`.
-5. **No tracking.** Boxes are coarse, there are no object ids across frames, and camera motion is
-   not detected. Semantic continuity ("the same hand, now two fingers") is good. Persistent object
-   tracking was not demonstrated. No hybrid tracker is justified by these clips (no
-   multiple-object scene was tested).
+**Camera-only clips 3 and 4.** No arm named a false action. Abstention was 0.94–1.00 (no hand
+means NOT_VISIBLE). Live sparse had 5 false SATISFIED on clip 3; gated arms had 0–1. The gate
+fired 10 of 16 looks on clip 3 as MOVING, so camera motion still costs looks. The model almost
+never flags camera motion as such.
 
-## Not tested (need new recordings or the web app)
+**Per action on clip 2.** N = named in `change`; S = criterion caught up within 8 s.
 
-Scenarios 5–8 and 11 with real objects: small movements, occlusion, similar objects, wrong order,
-step change in a running session. Also not tested: concurrent sessions per key, the ephemeral-token
-flow, a 10-minute run that hits goAway, and client CPU in the browser.
+| Arm | thumb | index | middle | ring | little |
+|---|---|---|---|---|---|
+| Baseline Flash Lite | NS | NS | NS | S | S |
+| Live gated, runs 1 and 2 | NS / NS | NS / S | NS / S | S / **–** | NS / NS |
+| Live gated + stream, runs 1 and 2 | NS / NS | NS / NS | NS / NS | S / NS | S / NS |
+| Live gated + stream + settle, runs 1–3 | NS ×3 | S / NS / S | – / N / S | **– ×3** | **– ×3** |
 
-## Recommendation: lightweight hybrid (replace only the observe call)
+## 4. What the evidence says
 
-Keep the pixel heartbeat as the **trigger** (cheap, local, already tuned). Replace the per-snapshot
-Flash Lite `/observe` request with **one Live session per attempt**:
+1. **The pixel gate does hide information; more frames help only partly.** The gate left an 11.8 s hole (66.0 → 77.8 s) over the ring-finger action. Gated-only arms caught it in 1 of 4 runs. Across all arms that saw frames every 1–3 s, it was caught in 6 of 11 runs: 4/4 for sparse and gated + stream, but 0/3 for gated + stream + settle and 1/2 for dense. So the missed frames are real, but late-session stickiness (point 2) also costs these actions, and the two cannot be separated on one clip. The stream is on by default because it was the best arm overall; this is not proven.
+2. **Session memory is a smaller factor than round 1 claimed, and it cuts both ways.** Most of the "no memory" loss was frames not being seen; settle fixed most of it (0.53 → 0.87). With frames seen, memory still helps: 0.96 vs 0.87 state accuracy, and fewer false SATISFIED. **But long sessions get sticky:** in 3/3 stream + settle runs the ring and little fingers were never updated after about 70 s, and `change` stayed null. This is the largest open problem.
+3. **Latency is the one clear and consistent win.** Live answered in 1.0–1.5 s against 6.5–9.5 s for the baseline (during a 503 "high demand" period for Flash Lite).
+4. **Safety (false "looks done"):** Live with stream or settle was 0–2.3 per 100 reports; the baseline was 14–38. The baseline's accuracy is otherwise competitive: it caught all 5 states on clip 2.
+5. **Model vs architecture:** the fresh-session + settle arm uses the Live model without memory and without a stream. Its state accuracy (0.87) is below the baseline's (0.93). So the Live model is not simply stronger: the stream and session context earn the gains.
+6. **Object identity and tracking:** hand boxes are returned but coarse. Finger identity is fragile: the model was off by one finger in round 1 and named 4 wrong fingers in the dense arm. No tracker is justified by this data.
+7. **Variance is high** (n = 1–3 runs per arm). Treat differences under about 2 actions as noise.
 
-- send a frame only when `change.ts` sees a change, or on a periodic tick, at most one per 3 s (`FrameGate`)
-- prompt `Report now.`, accept the `report_observation` call through `acceptReport()`, then run the unchanged `decide()`
-- `/verify` (Flash), the rule engine and progression stay exactly as they are
+## 5. Recommendation
 
-Do not stream at 1 fps continuously, and do not use Live for verification or tracking.
+**Lightweight hybrid, validated in shadow mode first.** Use the heartbeat as the trigger, plus a
+1 fps stream into one Live session, with every report validated, guarded, and passed through
+`decide()`. `/verify` is unchanged. Do not switch the default observer to Live until real-camera
+shadow runs confirm two things: (a) that the stickiness can be controlled, for example by a new
+session per step, which is not yet tested; and (b) the false-"looks done" advantage on physical
+objects.
 
-## Minimal integration plan (if approved)
+## 6. Limitations and open issues
 
-1. API: `POST /api/live/token` issues an ephemeral token with a locked config (model, system
-   instruction, `liveToolDeclaration()`). `POST /api/attempts/:id/observe-report` runs
-   `acceptReport()` then `decide()` and stores nothing.
-2. Web: `LiveObserver` behind `NEXT_PUBLIC_OBSERVER=live` (default `heartbeat`). It reuses
-   `change.ts`, `schedule.ts`, `voice.ts` and `overlay.ts`. The step generation is bumped on step
-   change or check. It reconnects with the resumption handle and falls back to the heartbeat on any
-   failure.
-3. Before merging: one live run of the finger task plus one physical-object task (scenarios 5–11),
-   then compare with the heartbeat on the same recording.
+- **State inertia in long sessions** (see 4.2). Candidate fix: reopen the session on each step change, or every N minutes. Untested.
+- **Concurrent sessions** share 65K tokens per minute per key: about 3–4 simultaneous users before reports are lost. This matters for any multi-user demo.
+- Reference images are not sent into the Live session (text context only).
+- In shadow mode the stream is on, so Live and `/observe` see different inputs between looks. That is intended (Live as it would run), but it is not a pure model A/B.
+- Replay frames are 2 fps; the browser samples every 0.4 s. The gate simulation has no back-off and no CONFIRM looks.
+- Not tested: physical objects, occlusion, similar objects, wrong order, step changes in a running session, goAway after about 10 min, browser CPU, and the integrated app end to end with a signed-in user.
+- Flash Lite had 503 "high demand" errors during the baseline run (37 failed requests before retries were added). This inflates its latency.
+
+## 7. Integration plan (if shadow runs confirm)
+
+1. Run the scenarios in [LIVE-OBSERVER.md](LIVE-OBSERVER.md) in shadow mode, then summarise them with `summarize-log.mjs`.
+2. If the session is sticky: open a new Live session per step (a small change in `observer.ts`).
+3. Switch the default `NEXT_PUBLIC_OBSERVER` to `live`, keeping the automatic fallback to `/observe`.
+4. Before multi-user demos, decide on per-user keys or quota.
