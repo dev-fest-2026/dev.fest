@@ -327,13 +327,24 @@ So the false changes are edges off by a sub-pixel amount, plus slight parallax. 
 - make the evidence meaningful: a per-region active time that counts small local motion, not the 10% share
 - run more looks (several clips, at least 30 per arm)
 
-### Model comparison, clip 2: Flash Lite vs Flash (2026-12-08, incomplete)
+### Model comparison, clip 2: Flash Lite vs Flash (2026-12-08)
 
 | | Flash Lite A | Flash Lite B | Flash A | Flash B |
 |---|---|---|---|---|
-| Answered | 10/10 | 9/10 | 7/10 | 7/10 |
-| Actions named | 2/6 | 2/6 | 2/5 | 3/4 |
-| False changes | 1/4 | 1/3 | 1/2 | 1/3 |
-| MISTAKE candidates | 5 | 4 | 5 | 4 |
+| Answered | 10/10 | 9/10 | 10/10 | 9/10 |
+| Actions named (after a marked action) | 2/6 | 2/6 | 3/6 | **4/5** |
+| Changes on looks with no ended action | 1/4 | 1/3 | 2/4 | 2/4 |
+| MISTAKE candidates | 5 | 4 | 6 | 6 |
 
-Flash's last 6 answers hit the rate or daily quota on both keys. Missing answers also break the memory chain, so the Flash columns are **not comparable** yet. A hint only: Flash names fingers specifically ("ring finger and little finger extended"), and with motion evidence it named 3 of 4 answered actions. To finish, re-run with `--from` once the quota resets (the script retries only the failed answers).
+A = frame only; B = frame plus flow motion evidence. All arms use the same frames, prompt, temperature 0 and memory chain.
+
+- **Flash names more actions, and names them precisely**, for example "ring finger and little finger extended" and "index and middle fingers raised". Flash Lite's descriptions were vaguer or missing.
+- **Flash with motion evidence was the best arm (4/5).** It was the only arm to name the thumb actions at 13.6 s and 22.0 s. With Flash Lite, the evidence made no difference.
+- **The "changes on looks with no ended action" are mostly looks taken during a movement.** There Flash names the finger that is rising, which is arguably right, not a false report. Only the 31.2 s look is truly idle, and no arm reported a change there.
+- **MISTAKE candidates are not meaningful here.** The context is fixed to step 2, while the clip goes through all five fingers, so later fingers look premature.
+- **Sample:** one clip, 10 looks, one unanswered call in each B arm. This is a direction, not proof.
+
+**Conclusion:** the 2/6 is mainly a model limit. A stronger observe model is the first lever, and motion evidence may help only on top of a capable model. Next:
+
+- repeat on more clips, with the step context following the clip
+- weigh Flash's quota (20 a day) and latency against Flash Lite's 500 a day
