@@ -326,3 +326,14 @@ So the false changes are edges off by a sub-pixel amount, plus slight parallax. 
 
 - make the evidence meaningful: a per-region active time that counts small local motion, not the 10% share
 - run more looks (several clips, at least 30 per arm)
+
+### Model comparison, clip 2: Flash Lite vs Flash (2026-12-08, incomplete)
+
+| | Flash Lite A | Flash Lite B | Flash A | Flash B |
+|---|---|---|---|---|
+| Answered | 10/10 | 9/10 | 7/10 | 7/10 |
+| Actions named | 2/6 | 2/6 | 2/5 | 3/4 |
+| False changes | 1/4 | 1/3 | 1/2 | 1/3 |
+| MISTAKE candidates | 5 | 4 | 5 | 4 |
+
+Flash's last 6 answers hit the rate or daily quota on both keys. Missing answers also break the memory chain, so the Flash columns are **not comparable** yet. A hint only: Flash names fingers specifically ("ring finger and little finger extended"), and with motion evidence it named 3 of 4 answered actions. To finish, re-run with `--from` once the quota resets (the script retries only the failed answers).

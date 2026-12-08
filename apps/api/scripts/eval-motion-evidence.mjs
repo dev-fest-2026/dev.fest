@@ -21,6 +21,7 @@ const { values: args } = parseArgs({
     save: { type: 'string' },
     step: { type: 'string', default: 'step-2' },
     cases: { type: 'string', default: '../../docs/visual-perception/finger-cases.json' },
+    delay: { type: 'string', default: '0' }, // ms between calls, for per-minute limits (Flash: 5 RPM)
   },
 });
 if (!args.ab) {
@@ -75,11 +76,12 @@ const MOTION_RULE = `
 let gemini;
 let calls = 0;
 async function ask(key, withMotion, look, memory) {
-  if (cache[key]) return cache[key];
+  if (cache[key] && !cache[key].error) return cache[key]; // failed answers are asked again
   if (!gemini) {
     const { GeminiService } = await import('../dist/gemini/gemini.service.js');
     gemini = new GeminiService({ get: (k) => process.env[k] });
   }
+  if (calls > 0 && Number(args.delay) > 0) await new Promise((r) => setTimeout(r, Number(args.delay)));
   calls++;
   const previous = memory?.stepId === step.id ? memory : null;
   let context = observeContextText(step, previous);
