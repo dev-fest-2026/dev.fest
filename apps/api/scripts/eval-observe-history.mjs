@@ -28,6 +28,8 @@ const { values: args } = parseArgs({
     // Names the evidence variant of the looks file, so arm B answers of two buffer policies are kept apart.
     tag: { type: 'string', default: '' },
     arms: { type: 'string', default: 'A,B' },
+    // Repeat index: a new value asks again (run-to-run variance at temperature 0).
+    rep: { type: 'string', default: '' },
   },
 });
 if (!args.looks) {
@@ -99,7 +101,7 @@ const rows = [];
 for (const [arm, { history }] of Object.entries(arms)) {
   let memory = null;
   for (const [i, look] of exp.looks.entries()) {
-    const key = `${OBSERVE_PROMPT_VERSION}:${clipName}:${args.step}:${arm}${history && args.tag ? `:${args.tag}` : ''}:${look.at}:${look.frame}`;
+    const key = `${OBSERVE_PROMPT_VERSION}:${clipName}:${args.step}:${arm}${history && args.tag ? `:${args.tag}` : ''}:${look.at}:${look.frame}${args.rep ? `:rep${args.rep}` : ''}`;
     const a = await ask(key, look, memory, history);
     const row = { arm, look: i + 1, at: look.at, trigger: look.trigger, earlier: history ? look.previous.length : 0, actionEnded: ended(i).length > 0, midAction: during(look.at), truth: truthAt(look.at) };
     if (a.error) {
