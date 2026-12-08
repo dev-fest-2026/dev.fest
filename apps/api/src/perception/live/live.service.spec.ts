@@ -30,10 +30,10 @@ const report = {
   viewRequest: null,
 };
 
-function make(currentStepId = STEP_ID, checking = false) {
+function make(currentStepId = STEP_ID, checking = false, ctx: unknown = context) {
   const attempts = {
     get: vi.fn(async () => ({ internId: 'u1', status: 'in_progress', currentStepId })),
-    context: vi.fn(async () => context),
+    context: vi.fn(async () => ctx),
   };
   const config = { get: vi.fn(() => undefined) };
   const verification = { isChecking: vi.fn(() => checking) };
@@ -51,6 +51,12 @@ const input = (over: Partial<LiveReportInput> = {}): LiveReportInput => ({
   totalTokens: 400,
   shadowOf: null,
   ...over,
+});
+
+describe('LiveService.context', () => {
+  it('answers 409, not a crash, when the attempt has no current step', async () => {
+    await expect(make(STEP_ID, false, { ...context, step: null }).context('a', user)).rejects.toBeInstanceOf(ConflictException);
+  });
 });
 
 describe('LiveService.report', () => {

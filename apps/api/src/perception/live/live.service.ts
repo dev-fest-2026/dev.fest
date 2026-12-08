@@ -70,9 +70,16 @@ export class LiveService {
     return { token: token.name, model, url: LIVE_WS, expiresAt };
   }
 
+  /** The attempt's current step, or 409 when it has none (not started yet, or finished). */
+  private async step(attemptId: string, user: PublicUser) {
+    const step = toVisionStep(await this.attempts.context(attemptId, user));
+    if (!step) throw new ConflictException('This attempt has no current step');
+    return step;
+  }
+
   async context(attemptId: string, user: PublicUser): Promise<LiveContext> {
     const attempt = await this.current(attemptId, user);
-    const step = toVisionStep(await this.attempts.context(attemptId, user))!;
+    const step = await this.step(attemptId, user);
     return { stepId: attempt.currentStepId!, text: `STEP ${observeContextText(step, null)}` };
   }
 
@@ -90,7 +97,7 @@ export class LiveService {
       this.log(input, { rejected: accepted.reason, detail: accepted.detail });
       throw new UnprocessableEntityException(`Live report rejected: ${accepted.reason}`);
     }
-    const step = toVisionStep(await this.attempts.context(attemptId, user))!;
+    const step = await this.step(attemptId, user);
     const { report, flags } = guardCriteria(accepted.data);
     const confirmations = Number(this.config.get<string>('LIVE_OBSERVE_CONFIRMATIONS') ?? 2);
     const { result, candidate } = decide(step, report, input.memory, confirmations, input.moving);
