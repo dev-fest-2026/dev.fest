@@ -16,6 +16,8 @@ export interface ReplayLook {
   /** Flow source: local movement since the previous look (motion.ts MotionSummary), for logs. */
   motion?: unknown;
   diag?: unknown;
+  /** Frame as a JPEG data URL (replay `?export=1` only). */
+  jpeg?: string;
 }
 
 export interface ReplayScore {

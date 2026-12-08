@@ -68,12 +68,22 @@ function wideAlign(a: Thumb, b: Thumb) {
   return best;
 }
 
+/** The look's frame as a JPEG data URL, 640 px wide (the live capture size), for the offline A/B. */
+function frameJpeg(video: HTMLVideoElement): string {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = Math.round((640 * video.videoHeight) / video.videoWidth);
+  c.getContext('2d')!.drawImage(video, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
 async function replay(
   video: HTMLVideoElement,
   source: SignalSource,
   actions: Action[],
   latencyMs: number,
   detector: HandDetector | null,
+  exportFrames = false,
 ): Promise<Run> {
   const canvas = document.createElement('canvas');
   const hands = new HandTracker(handSettingsFromEnv());
@@ -104,7 +114,8 @@ async function replay(
         const d = hbRef.hb?.diag;
         // Diagnostic: the share at the best shift within ±10 px tells whether alignment alone explains the change.
         const diag = d && { share: d.share, lookShare: d.lookShare, drift: d.drift, wide: wideAlign(d.observed, d.current) };
-        looks.push({ at, trigger: req.trigger, moving: req.moving, motion: flow?.summary.summary(), diag });
+        const jpeg = exportFrames ? frameJpeg(video) : undefined;
+        looks.push({ at, trigger: req.trigger, moving: req.moving, motion: flow?.summary.summary(), diag, jpeg });
         flow?.summary.reset();
         const sawAction = actions.some((a) => a.end > lastAnsweredAt && a.end <= at);
         lastAnsweredAt = at;
@@ -297,11 +308,13 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       // `?modes=pixel,flow` runs a subset (hands are skipped when no hand mode is asked for).
       const asked = new URLSearchParams(window.location.search).get('modes')?.split(',');
       const want = (m: SignalSource) => !asked || asked.includes(m);
+      // `?export=1`: keep each look's frame, and save flow's looks for the offline Gemini A/B.
+      const exportAb = new URLSearchParams(window.location.search).get('export') === '1';
       const results: Run[] = [];
       for (const m of ['pixel', 'flow'] as const)
         if (want(m)) {
           setBusy(m);
-          results.push(await replay(v, m, actions, Number(latency), null));
+          results.push(await replay(v, m, actions, Number(latency), null, exportAb));
         }
       if (want('hands') || want('combined')) {
         setBusy('loading hand model');
@@ -316,6 +329,16 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       setRuns(results);
       const report = { clip: name, duration: v.duration, actions, latencyMs: Number(latency), download: mediapipeBytes(), runs: results };
       (window as unknown as { __replay: unknown }).__replay = report;
+      const flowRun = results.find((r) => r.source === 'flow');
+      if (exportAb && flowRun) {
+        const res = await fetch('/dev/replay/save', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: name.replace(/\.\w+$/, ''), duration: v.duration, actions, looks: flowRun.looks }),
+        });
+        console.info('[replay] export', await res.text());
+      }
+      for (const r of results) for (const l of r.looks) delete l.jpeg; // keep the report small
       console.info('[replay]', JSON.stringify(report));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
