@@ -143,6 +143,23 @@ export type ObservationResult = z.infer<typeof observationResultSchema>;
 /** Largest live frame accepted by /observe (decoded JPEG bytes). The client sends ~640 px frames. */
 export const OBSERVE_FRAME_MAX_BYTES = 1_000_000;
 
+/** At most this many earlier frames go with one observation (the evidence buffer's size). */
+export const OBSERVE_HISTORY_MAX = 4;
+/** Largest earlier frame (decoded JPEG bytes). The client sends ~480 px keyframes. */
+export const OBSERVE_HISTORY_FRAME_MAX_BYTES = 150_000;
+
+/** An earlier keyframe taken since the last observation, while the model was busy or held back. */
+export const previousFrameSchema = z.object({
+  /** Base64 JPEG without a data: prefix. */
+  frame: z
+    .string()
+    .min(100)
+    .max(Math.ceil((OBSERVE_HISTORY_FRAME_MAX_BYTES * 4) / 3)),
+  /** How long before the current frame it was taken. */
+  secondsAgo: z.number().min(0).max(600),
+});
+export type PreviousFrame = z.infer<typeof previousFrameSchema>;
+
 /** One heartbeat tick: a live frame of the current step (base64 JPEG, not stored) and the memory. */
 export const observeStepSchema = z.object({
   stepId: z.uuid(),
@@ -156,6 +173,14 @@ export const observeStepSchema = z.object({
   trigger: z.enum(OBSERVE_TRIGGERS).default("MANUAL"),
   /** The scene was still moving: a mistake seen in this frame needs one more confirming look. */
   moving: z.boolean().default(false),
+  /**
+   * Optional earlier frames since the last observation, oldest first, so the model can recognise
+   * the action that happened between looks. Evidence only: boxes are about the current frame.
+   */
+  previousFrames: z
+    .array(previousFrameSchema)
+    .max(OBSERVE_HISTORY_MAX)
+    .default([]),
 });
 export type ObserveStepInput = z.infer<typeof observeStepSchema>;
 

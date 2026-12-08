@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedShare, motion, THUMB_H, THUMB_W } from './change';
+import { changedShare, localMotion, motion, THUMB_H, THUMB_W } from './change';
 import { DEFAULT_LOOK_SETTINGS } from './schedule';
 
 // Synthetic scene: a dark object on a light background with thin parts on top (fingers, screws, a
@@ -40,5 +40,17 @@ describe('changedShare (is a new state worth a look?)', () => {
     const level = DEFAULT_LOOK_SETTINGS.motionLevel;
     expect(motion(scene([0]), scene([0], { dx: 6, dy: 2 }))).toBeGreaterThan(level);
     expect(motion(scene([0]), scene([0], { noise: 6, seed: 4 }))).toBeLessThan(level);
+  });
+
+  it('local motion sees one finger moving that the mean difference averages away', () => {
+    const level = DEFAULT_LOOK_SETTINGS.motionLevel;
+    const share = DEFAULT_LOOK_SETTINGS.changeShare;
+    // One thin part appears between two samples: a raised finger.
+    expect(motion(scene([0]), scene([0, 1]))).toBeLessThan(level);
+    expect(localMotion(scene([0]), scene([0, 1]))).toBeGreaterThan(share);
+    // Noise, light and 1 px tremor are not movement.
+    expect(localMotion(scene([0, 1]), scene([0, 1], { noise: 8, seed: 3 }))).toBeLessThanOrEqual(share);
+    expect(localMotion(scene([0, 1]), scene([0, 1], { light: 20, noise: 6, seed: 5 }))).toBeLessThanOrEqual(share);
+    expect(localMotion(scene([0, 1]), scene([0, 1], { dx: 1, dy: -1 }))).toBeLessThanOrEqual(share);
   });
 });

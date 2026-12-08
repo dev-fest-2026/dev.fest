@@ -44,7 +44,8 @@ export function toVisionStep(context: StepContext): VisionStep | null {
   };
 }
 
-const inline = (image: VisionImage): Part => ({
+/** One image as an inline part (never base64 inside text). */
+export const imagePart = (image: VisionImage): Part => ({
   inlineData: {
     mimeType: image.mimeType,
     data: Buffer.from(image.bytes).toString('base64'),
@@ -67,9 +68,9 @@ export function visionParts(
       {
         text: `Reference image ${i + 1} of ${references.length}: what this step looks like when done correctly.`,
       },
-      inline(image),
+      imagePart(image),
     ]),
     { text: currentLabel },
-    inline(current),
+    imagePart(current),
   ];
 }

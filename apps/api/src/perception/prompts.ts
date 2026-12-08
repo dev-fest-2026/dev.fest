@@ -1,7 +1,7 @@
 import type { StepMemory } from '@guidelens/shared';
 import type { VisionStep } from '../vision/vision-input.js';
 
-export const OBSERVE_PROMPT_VERSION = 'observe-v2';
+export const OBSERVE_PROMPT_VERSION = 'observe-v3';
 
 export const OBSERVE_SYSTEM_INSTRUCTION = `You watch one step of an approved physical procedure through a live camera frame and report what you see.
 You do not approve steps, advance steps or talk to the person.
@@ -21,6 +21,7 @@ Rules:
   UNEXPECTED = any other clear error against the instruction or expected result.
   certainty is CLEAR only if the frame plainly shows it; otherwise POSSIBLE.
 - change: compare with the previous observation and name the action that happened (for example "index finger raised"). null if nothing changed or there is no previous observation.
+- Earlier frames (when given) were taken after the previous observation and before the current frame, oldest first. Use them only to recognise the action that happened in between (for change), together with the previous observation. Judge the state, criteria, mistake and visibility on the current frame only: an earlier frame never proves the current state.
 - Boxes: [ymin, xmin, ymax, xmax] as integers 0-1000 in the current frame only; null if you cannot localise reliably.
 - Use ids and object labels exactly as given.`;
 

@@ -250,6 +250,15 @@ describe('decide (observation phases)', () => {
     expect(second!.change).toBe('index finger raised');
   });
 
+  it('treats "none" or "nothing changed" as no action, not as an action to show', () => {
+    for (const said of ['none', 'None.', 'nothing changed', 'No change', 'no visible change']) {
+      const [, second] = run([frame(), frame({ change: said })]);
+      expect(second!.change).toBeNull();
+    }
+    const [, real] = run([frame(), frame({ change: 'none of the fingers moved, the thumb lowered' })]);
+    expect(real!.change).toBe('none of the fingers moved, the thumb lowered');
+  });
+
   it('ignores memory from another step', () => {
     const wrong = frame({ mistake: premature });
     const other = decide(step, wrong, null).result.memory;

@@ -1,5 +1,6 @@
-import type { ObservationPhase, ObservationResult, ObserveTrigger, StepMemory } from '@guidelens/shared';
-import { changedShare, motion, type Thumb } from './change';
+import type { ObservationPhase, ObservationResult, ObserveTrigger, PreviousFrame, StepMemory } from '@guidelens/shared';
+import { changedShare, localMotion, motion, type Thumb } from './change';
+import { EvidenceBuffer } from './evidence';
 import { nextLook, type LookSettings } from './schedule';
 
 /**
@@ -7,7 +8,10 @@ import { nextLook, type LookSettings } from './schedule';
  * schedule.ts whether to look, and sends at most one observation at a time. Plain TypeScript with
  * injected camera and API, so the rules below are tested with fake timers (heartbeat.test.ts):
  *
- * - one look in flight; it is claimed before the first await (H1, H2);
+ * - one look in flight; it is claimed before the first await (H1, H2); the gap counts from when a look
+ *   is sent, so a slow answer does not stretch the cadence to gap + answer time;
+ * - while a look is in flight or held back, keyframes of the action are kept (evidence.ts) and go
+ *   with the next look as earlier frames; when an action ends, its look gets priority (schedule.ts);
  * - pause reasons (a check, speech, a hidden tab, watching off, signed out) stop new looks (H3, H6);
  * - every step change, check or stop bumps a generation, so a late answer is dropped (H3, H4, H7);
  * - failures back off: 6 s, 12 s, then 15 s between automatic looks; 409 asks the page to resync,
@@ -36,6 +40,8 @@ export interface ObserveRequest {
   memory: StepMemory | null;
   trigger: ObserveTrigger;
   moving: boolean;
+  /** Keyframes since the last look, oldest first (empty when history is off). */
+  previousFrames: PreviousFrame[];
 }
 
 export interface HeartbeatDeps {
@@ -44,6 +50,8 @@ export interface HeartbeatDeps {
   sample: () => Thumb | null;
   /** A compressed frame for the model, or why the frame is not worth sending. */
   capture: (moving: boolean) => Promise<Capture>;
+  /** A small JPEG of the current frame for the evidence buffer, or null; without it no history is kept. */
+  keyframe?: () => Promise<string | null>;
   observe: (request: ObserveRequest) => Promise<ObservationResult>;
   onBusy: (busy: boolean) => void;
   onResult: (result: ObservationResult) => void;
@@ -67,6 +75,11 @@ export class Heartbeat {
   private retryAt = 0;
   private lastLookAt: number;
   private movedAt = 0;
+  /** When movement last stopped (moving at one sample, still at the next). */
+  private settledAt = 0;
+  private wasMoving = false;
+  private readonly evidence = new EvidenceBuffer();
+  private capturing = false;
   private previous: Thumb | null = null;
   /** Thumbnail of the frame the last answer is about (or the step's baseline). */
   private observed: Thumb | null = null;
@@ -106,13 +119,17 @@ export class Heartbeat {
     this.phase = undefined;
     this.repeats = 0;
     this.observed = this.previous;
+    this.evidence.clear();
   }
 
   pause(reason: PauseReason): void {
     if (this.paused.has(reason)) return;
     this.paused.add(reason);
     // An answer that arrives once a check has started is about a picture the check replaces.
-    if (reason === 'check') this.generation++;
+    if (reason === 'check') {
+      this.generation++;
+      this.evidence.clear();
+    }
   }
 
   resume(reason: PauseReason): void {
@@ -133,14 +150,23 @@ export class Heartbeat {
     const now = this.deps.now();
     const current = this.deps.sample();
     if (!current) return;
-    const moving = !!this.previous && motion(current, this.previous) > this.settings.motionLevel;
+    const moving =
+      !!this.previous &&
+      (motion(current, this.previous) > this.settings.motionLevel ||
+        localMotion(current, this.previous) > this.settings.changeShare);
     if (moving) this.movedAt = now;
+    const settled = this.wasMoving && !moving;
+    if (settled) this.settledAt = now;
+    this.wasMoving = moving;
     this.previous = current;
     this.observed ??= current; // baseline when the camera opens: no call for the first picture
     const share = changedShare(this.observed, current);
     this.reportScene(!moving && share <= this.settings.changeShare);
 
-    if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) return;
+    if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) {
+      this.keep(now, moving, settled);
+      return;
+    }
     const decision = nextLook(
       {
         now,
@@ -150,10 +176,31 @@ export class Heartbeat {
         mistakePending: needsConfirmation(this.memory),
         repeats: this.repeats,
         phase: this.phase,
+        actionEnded: this.settledAt > this.lastLookAt,
       },
       this.settings,
     );
     if (decision.look) void this.look(decision.trigger, decision.moving);
+    else this.keep(now, moving, settled);
+  }
+
+  /** Evidence while no look is taken: a keyframe when the scene settles, or now and then while it moves. */
+  private keep(now: number, moving: boolean, settled: boolean): void {
+    if (!this.settings.history || !this.deps.keyframe || this.capturing || this.budgetOut) return;
+    if ([...this.paused].some((r) => r !== 'speech')) return; // speech: the person may still be working
+    const reason = this.evidence.wants(now, moving, settled);
+    if (!reason) return;
+    this.capturing = true;
+    const generation = this.generation;
+    void this.deps
+      .keyframe()
+      .then((frame) => {
+        // A keyframe that finished after a look was sent belongs to before that look: not kept.
+        if (frame && generation === this.generation && !this.stopped && now > this.lastLookAt)
+          this.evidence.add({ frame, at: now, reason });
+      })
+      .catch(() => undefined) // evidence is optional: a failed keyframe is simply not kept
+      .finally(() => (this.capturing = false));
   }
 
   private reportScene(matches: boolean): void {
@@ -168,7 +215,6 @@ export class Heartbeat {
     this.deps.onBusy(true);
     const generation = this.generation;
     const current = () => generation === this.generation;
-    let sent = false;
     // The thumbnail of the frame being sent: what the answer (and its boxes) will be about.
     const snapshot = this.deps.sample() ?? this.previous;
     try {
@@ -178,13 +224,17 @@ export class Heartbeat {
         this.deps.onSkipped(shot.skipped, moving);
         return;
       }
-      sent = true;
+      // The gap counts from the request, so a slow answer does not delay the next look further.
+      this.lastLookAt = this.deps.now();
+      // Keyframes taken after the last movement show the same still picture as this frame: dropped.
+      const previousFrames = this.settings.history ? this.evidence.take(this.lastLookAt, this.movedAt) : [];
       const result = await this.deps.observe({
         stepId: this.stepId,
         frame: shot.frame,
         memory: this.memory,
         trigger,
         moving,
+        previousFrames,
       });
       if (!current()) return;
       this.failures = 0;
@@ -199,8 +249,6 @@ export class Heartbeat {
     } catch (error) {
       if (!this.stopped) this.fail(error, current());
     } finally {
-      // The gap counts from the answer, so a slow answer is not followed by an instant new look.
-      if (sent) this.lastLookAt = this.deps.now();
       this.busy = false;
       if (!this.stopped) this.deps.onBusy(false);
     }

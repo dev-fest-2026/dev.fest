@@ -1,8 +1,9 @@
 /**
  * Frame-change detection for the live heartbeat, on small grey thumbnails (no network, no model).
  *
- * - `motion` (plain mean difference) tells if the picture is moving, so a frame is only judged once
- *   the hand holds still.
+ * - `motion` (plain mean difference) and `localMotion` (share of strongly changed pixels between
+ *   samples) tell if the picture is moving, so a frame is only judged once the hand holds still. The
+ *   mean alone misses one finger moving: it changes ~1% of the picture.
  * - `changedShare` tells if the still picture differs from the last observed one in a way worth a
  *   model call. It ignores what drift and light cause: the frames are compared at the best small
  *   shift (hand or camera moved a little) with their overall brightness evened out (auto-exposure),
@@ -23,6 +24,14 @@ export function motion(a: Thumb, b: Thumb): number {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += Math.abs(a[i]! - b[i]!);
   return sum / a.length;
+}
+
+/**
+ * Share of pixels that changed strongly between two consecutive samples, tolerating 1 px of camera
+ * tremor. Catches a small local movement (one finger) that the mean difference averages away.
+ */
+export function localMotion(a: Thumb, b: Thumb): number {
+  return changedShare(a, b, THUMB_W, THUMB_H, 1);
 }
 
 const mean = (t: Thumb) => t.reduce((s, v) => s + v, 0) / t.length;

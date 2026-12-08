@@ -22,6 +22,8 @@ export interface Decision {
 
 type Box = [number, number, number, number];
 const norm = (text: string) => text.trim().toLowerCase();
+/** "none", "no change", "nothing changed"…: the model saying there was no action, not naming one. */
+const NO_CHANGE = /^(none|n\/a|no(thing)?( visible)?( change[sd]?)?|nothing( has)? changed|no action|unchanged)\.?$/i;
 
 function validBox(box: number[] | null): Box | null {
   if (!box || box.length !== 4 || !box.every(Number.isFinite)) return null;
@@ -97,7 +99,8 @@ export function decide(
   const mandatory = step.criteria.filter((c) => c.mandatory);
   const mistake = usableMistake(raw.mistake, step);
   const violated = mandatory.find((c) => statuses[c.id] === 'VIOLATED');
-  const change = previous ? raw.change?.trim() || null : null;
+  const said = raw.change?.trim() ?? '';
+  const change = previous && said && !NO_CHANGE.test(said) ? said : null;
 
   let candidate: ObservationPhase;
   let key: string | null;

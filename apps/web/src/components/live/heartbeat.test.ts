@@ -10,9 +10,11 @@ const SETTINGS: LookSettings = {
   motionLevel: 8,
   stillMs: 1000,
   minGapMs: 2000,
+  priorityGapMs: 2000,
   periodicMs: 5000,
   maxPeriodicMs: 20_000,
   movingMs: 0,
+  history: false,
 };
 
 function scene(withPart = false) {
@@ -26,6 +28,16 @@ function scene(withPart = false) {
 }
 const STILL = scene();
 const CHANGED = scene(true);
+/** A scene with one part at position k (each k a different state). */
+function variant(k: number) {
+  const t = scene();
+  for (let i = 0; i < t.length; i++) {
+    const x = i % THUMB_W;
+    const y = Math.floor(i / THUMB_W);
+    if (x >= 6 + k * 12 && x < 14 + k * 12 && y >= 15 && y < 35) t[i]! += 90;
+  }
+  return t;
+}
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -50,7 +62,7 @@ const result = (stepId: string, phase: ObservationResult['phase'] = 'IN_PROGRESS
 
 const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
 
-function setup() {
+function setup(settings: LookSettings = SETTINGS) {
   let frame: Float32Array = STILL;
   const pending: ReturnType<typeof deferred<ObservationResult>>[] = [];
   const requests: ObserveRequest[] = [];
@@ -60,6 +72,7 @@ function setup() {
     now: () => Date.now(),
     sample: () => frame,
     capture: async () => ({ frame: 'jpeg' }),
+    keyframe: async () => `kf@${Date.now()}`,
     observe: (req) => {
       requests.push(req);
       active++;
@@ -74,7 +87,7 @@ function setup() {
     onError: vi.fn(),
     onScene: vi.fn(),
   };
-  const hb = new Heartbeat('s1', SETTINGS, deps);
+  const hb = new Heartbeat('s1', settings, deps);
   hb.start();
   return {
     hb,
@@ -99,18 +112,98 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('heartbeat controller', () => {
-  it('H1: looks without being asked, and the next look waits for the answer plus the gap', async () => {
+  it('H1: looks without being asked; the next look waits for the answer, the gap counts from the request', async () => {
     const t = setup();
     await wait(SETTINGS.periodicMs + SAMPLE_MS);
     expect(t.requests).toHaveLength(1); // periodic look on a still scene
     t.show(CHANGED);
-    await wait(1000);
-    expect(t.requests).toHaveLength(1); // still waiting for the answer
+    await wait(3000);
+    expect(t.requests).toHaveLength(1); // one at a time: still waiting for the (slow) answer
     await t.answer(result('s1'));
-    await wait(SETTINGS.minGapMs - SAMPLE_MS);
-    expect(t.requests).toHaveLength(1);
-    await wait(2 * SAMPLE_MS);
+    await wait(SAMPLE_MS); // the gap (2 s) has already passed since the request: no extra wait
     expect(t.requests.map((r) => r.trigger)).toEqual(['PERIODIC', 'CHANGE']);
+  });
+
+  it('cadence: with a 3 s answer and a 5 s gap, a changing scene is looked at every ~5 s (was gap + answer)', async () => {
+    const settings = { ...SETTINGS, minGapMs: 5000, priorityGapMs: 5000, periodicMs: 0, stillMs: 1000 };
+    const t = setup(settings);
+    const at: number[] = [];
+    t.deps.observe = (req) => {
+      at.push(Date.now());
+      t.requests.push(req);
+      return new Promise((res) => setTimeout(() => res(result('s1')), 3000));
+    };
+    for (let k = 0; k < 24; k++) {
+      t.show(variant(k % 4));
+      await wait(2500);
+    }
+    const gaps = at.slice(1).map((v, i) => v - at[i]!);
+    expect(gaps.length).toBeGreaterThanOrEqual(10);
+    // Gap + one sample; a look that meets a scene change waits for it to settle (stillMs).
+    expect([...gaps].sort((a, b) => a - b)[gaps.length >> 1]).toBe(5200);
+    for (const g of gaps) expect(g).toBeLessThan(8000); // counted from the answer it was 8.4 s
+  });
+
+  it('priority: when an action ends, its result is looked at after the short gap, not the full one', async () => {
+    const t = setup({ ...SETTINGS, minGapMs: 5000, priorityGapMs: 2000, periodicMs: 0, stillMs: 1000 });
+    await wait(SAMPLE_MS);
+    t.hb.lookNow();
+    await wait(0);
+    await t.answer(result('s1'));
+    t.show(CHANGED); // the action: moving at the next sample, then still
+    await wait(1600);
+    expect(t.requests).toHaveLength(1); // still settling and inside the short gap
+    await wait(800);
+    expect(t.requests.map((r) => r.trigger)).toEqual(['MANUAL', 'CHANGE']);
+    expect(t.peak()).toBe(1);
+  });
+
+  it('evidence: keyframes of the action taken while busy go with the next look, oldest first, then are cleared', async () => {
+    const t = setup({ ...SETTINGS, history: true });
+    await wait(SAMPLE_MS); // baseline at 400
+    const t0 = Date.now();
+    t.hb.lookNow(); // in flight from 400
+    await wait(0);
+    t.show(variant(0));
+    await wait(SAMPLE_MS); // 800: moving -> keyframe
+    t.show(variant(1));
+    await wait(2 * SAMPLE_MS); // 1200 moving (too soon for another), 1600 settled -> keyframe
+    t.show(variant(2));
+    await wait(3 * SAMPLE_MS); // 2000 moving, 2400 settled -> keyframe (same picture as the next look)
+    await t.answer(result('s1'));
+    await wait(SAMPLE_MS); // 3200: CHANGE look
+    expect(t.requests).toHaveLength(2);
+    expect(t.requests[0]!.previousFrames).toEqual([]);
+    expect(t.requests[1]!.previousFrames).toEqual([
+      { frame: `kf@${t0 + 400}`, secondsAgo: 2.4 },
+      { frame: `kf@${t0 + 1200}`, secondsAgo: 1.6 },
+    ]);
+    await t.answer(result('s1'));
+    t.hb.lookNow();
+    await wait(0);
+    expect(t.requests[2]!.previousFrames).toEqual([]); // sent once
+  });
+
+  it('evidence: none is kept with history off, or across a step change', async () => {
+    const t = setup();
+    await wait(SAMPLE_MS);
+    t.hb.lookNow();
+    t.show(variant(0));
+    await wait(4 * SAMPLE_MS);
+    await t.answer(result('s1'));
+    await wait(SAMPLE_MS);
+    expect(t.requests.every((r) => r.previousFrames.length === 0)).toBe(true);
+
+    const u = setup({ ...SETTINGS, history: true });
+    await wait(SAMPLE_MS);
+    u.hb.lookNow();
+    u.show(variant(0));
+    await wait(4 * SAMPLE_MS);
+    u.hb.setStep('s2');
+    await u.answer(result('s1'));
+    u.hb.lookNow();
+    await wait(0);
+    expect(u.requests.at(-1)).toMatchObject({ stepId: 's2', previousFrames: [] });
   });
 
   it('H2: a 6 s answer never overlaps another look, manual or automatic', async () => {

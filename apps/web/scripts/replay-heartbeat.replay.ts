@@ -1,0 +1,121 @@
+// Replays a recorded clip through the real Heartbeat on a simulated clock, with Gemini mocked
+// (fixed answer time), and exports the looks it would send: the current frame and the evidence
+// keyframes (docs/visual-perception/HEARTBEAT-EVIDENCE.md). No camera, no network.
+//
+// Frames come from a browser export: { duration, frames: [{ t, thumb: number[64*48], jpeg640, jpeg480 }] }
+// captured about every 400 ms of clip time (t in seconds). Marks: [{ start, end }] in seconds (the actions).
+//
+//   REPLAY_FRAMES=clip2.frames.json REPLAY_MARKS=clip2.marks.json REPLAY_OUT=clip2.looks.json \
+//     npx vitest run --config scripts/vitest.replay.config.mts
+//   Options: REPLAY_ANSWER_MS (3000), REPLAY_HISTORY (on), REPLAY_HEARTBEAT (module path, for an A/B
+//   against another controller version).
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import type { ObservationResult } from '@guidelens/shared';
+import type { HeartbeatDeps, ObserveRequest } from '../src/components/live/heartbeat';
+import { DEFAULT_LOOK_SETTINGS } from '../src/components/live/schedule';
+
+const env = process.env;
+
+it('replays the clip', async () => {
+  if (!env.REPLAY_FRAMES) return; // nothing to replay (normal test runs)
+  const { Heartbeat } = (await import(
+    /* @vite-ignore */ env.REPLAY_HEARTBEAT ? resolve(env.REPLAY_HEARTBEAT) : '../src/components/live/heartbeat'
+  )) as typeof import('../src/components/live/heartbeat');
+  const clip = JSON.parse(readFileSync(env.REPLAY_FRAMES, 'utf8')) as {
+    duration: number;
+    frames: { t: number; thumb: number[]; jpeg640: string; jpeg480: string }[];
+  };
+  const marks = env.REPLAY_MARKS ? (JSON.parse(readFileSync(env.REPLAY_MARKS, 'utf8')) as { start: number; end: number }[]) : [];
+  const answerMs = Number(env.REPLAY_ANSWER_MS ?? 3000);
+  const settings = { ...DEFAULT_LOOK_SETTINGS, history: env.REPLAY_HISTORY !== 'off' };
+  const thumbs = clip.frames.map((f) => Float32Array.from(f.thumb));
+
+  vi.useFakeTimers();
+  const start = Date.now();
+  // The frame on screen at the current clip time: the last one captured at or before it.
+  const index = () => {
+    const t = (Date.now() - start) / 1000 + 1e-6;
+    let i = 0;
+    while (i + 1 < clip.frames.length && clip.frames[i + 1]!.t <= t) i++;
+    return i;
+  };
+  const looks: { at: number; frame: number; trigger: string; moving: boolean; previous: { frame: number; secondsAgo: number }[] }[] = [];
+  let pendingFrame = -1;
+  const deps: HeartbeatDeps = {
+    now: () => Date.now(),
+    sample: () => thumbs[index()]!,
+    capture: async () => {
+      pendingFrame = index();
+      return { frame: `#${pendingFrame}` };
+    },
+    keyframe: async () => `#${index()}`,
+    observe: (req: ObserveRequest) => {
+      looks.push({
+        at: (Date.now() - start) / 1000,
+        frame: Number(req.frame.slice(1)),
+        trigger: req.trigger,
+        moving: req.moving,
+        previous: (req.previousFrames ?? []).map((p) => ({ frame: Number(p.frame.slice(1)), secondsAgo: p.secondsAgo })),
+      });
+      const result: ObservationResult = {
+        stepId: req.stepId,
+        phase: 'IN_PROGRESS',
+        message: null,
+        highlights: [],
+        mistake: null,
+        observedState: 'hand',
+        change: null,
+        memory: { stepId: req.stepId, observations: looks.length, lastState: 'hand', lastCriteria: {}, streak: null },
+      };
+      return new Promise((res) => setTimeout(() => res(result), answerMs));
+    },
+    onBusy: () => undefined,
+    onResult: () => undefined,
+    onSkipped: () => undefined,
+    onError: () => undefined,
+    onScene: () => undefined,
+  };
+  const hb = new Heartbeat('step', settings, deps);
+  hb.start();
+  await vi.advanceTimersByTimeAsync(clip.duration * 1000);
+  hb.stop();
+  vi.useRealTimers();
+
+  // Metrics: cadence, looks taken mid-action, delay from an action's end to the next look.
+  const inAction = (t: number) => marks.some((m) => t >= m.start && t <= m.end);
+  const gaps = looks.slice(1).map((l, i) => +(l.at - looks[i]!.at).toFixed(1));
+  const delays = marks.map((m) => {
+    const next = looks.find((l) => l.at >= m.end);
+    return next ? +(next.at - m.end).toFixed(1) : null;
+  });
+  const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1] : null);
+  const summary = {
+    looks: looks.length,
+    medianGapS: median(gaps),
+    gapsS: gaps,
+    midActionLooks: looks.filter((l) => inAction(l.at)).length,
+    actionEndToLookS: delays,
+    medianActionEndToLookS: median(delays.filter((d): d is number => d !== null)),
+    keyframesSent: looks.reduce((n, l) => n + l.previous.length, 0),
+    triggers: looks.map((l) => l.trigger).join(' '),
+  };
+  console.log(JSON.stringify(summary));
+  if (env.REPLAY_OUT)
+    writeFileSync(
+      env.REPLAY_OUT,
+      JSON.stringify({
+        clip: env.REPLAY_FRAMES,
+        answerMs,
+        marks,
+        summary,
+        looks: looks.map((l) => ({
+          ...l,
+          jpeg: clip.frames[l.frame]!.jpeg640,
+          previous: l.previous.map((p) => ({ ...p, jpeg: clip.frames[p.frame]!.jpeg480 })),
+        })),
+      }),
+    );
+  expect(looks.length).toBeGreaterThan(0);
+});

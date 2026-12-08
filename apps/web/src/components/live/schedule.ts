@@ -13,8 +13,11 @@ import type { ObservationPhase, ObserveTrigger } from '@guidelens/shared';
  *               frame never corrects on its own: the API wants one more confirming look, which is
  *               taken after the normal gap (CONFIRM), still or not, so a correction is not held back.
  *
- * All four share one gate: at least minGapMs between looks, one look at a time, none during a check,
- * and the same request budget (LiveGuide.look and the API enforce those).
+ * All four share one gate: at least minGapMs between look requests (counted from when a look is
+ * sent, not from its answer), one look at a time, none during a check, and the same request budget
+ * (LiveGuide.look and the API enforce those). One exception: when an action has just ended (movement
+ * stopped since the last look was sent) and the picture changed, its CHANGE look comes after the
+ * shorter priorityGapMs, so the result of an action is not held back by the gap.
  */
 export interface LookSettings {
   /** Share of strongly changed pixels (0–1) that counts as a new state. */
@@ -23,30 +26,39 @@ export interface LookSettings {
   motionLevel: number;
   /** How long the scene must settle before a CHANGE or CONFIRM look. */
   stillMs: number;
-  /** Shortest time between two looks, whatever the reason. */
+  /** Shortest time between the starts of two looks, whatever the reason. */
   minGapMs: number;
+  /** Shortest time between two looks when an action has just ended (≤ minGapMs to matter). */
+  priorityGapMs: number;
   /** First periodic look after this long without one; 0 = no periodic looks. */
   periodicMs: number;
   /** Longest wait between periodic looks after back-off (never below periodicMs). */
   maxPeriodicMs: number;
   /** While the scene keeps moving, look at most this often; 0 = never look while moving. */
   movingMs: number;
+  /** Keep keyframes between looks and send them as earlier frames (evidence.ts). */
+  history: boolean;
 }
 
 export const DEFAULT_LOOK_SETTINGS: LookSettings = {
   changeShare: 0.005,
   motionLevel: 8,
-  stillMs: 1500,
+  stillMs: 1200,
   minGapMs: 5000,
+  priorityGapMs: 2000,
   periodicMs: 20_000,
   maxPeriodicMs: 120_000,
   movingMs: 15_000,
+  history: true,
 };
 
 const num = (value: string | undefined, fallback: number) => {
   const n = Number(value);
   return value !== undefined && value !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
 };
+
+const flag = (value: string | undefined, fallback: boolean) =>
+  value === undefined || value === '' ? fallback : !['0', 'false', 'off', 'no'].includes(value.trim().toLowerCase());
 
 /** Settings from NEXT_PUBLIC_OBSERVE_* (read literally so Next.js inlines them), else defaults. */
 export function lookSettingsFromEnv(): LookSettings {
@@ -56,15 +68,17 @@ export function lookSettingsFromEnv(): LookSettings {
     motionLevel: num(process.env.NEXT_PUBLIC_OBSERVE_MOTION_LEVEL, d.motionLevel),
     stillMs: num(process.env.NEXT_PUBLIC_OBSERVE_STILL_MS, d.stillMs),
     minGapMs: num(process.env.NEXT_PUBLIC_OBSERVE_MIN_GAP_MS, d.minGapMs),
+    priorityGapMs: num(process.env.NEXT_PUBLIC_OBSERVE_PRIORITY_GAP_MS, d.priorityGapMs),
     periodicMs: num(process.env.NEXT_PUBLIC_OBSERVE_PERIODIC_MS, d.periodicMs),
     maxPeriodicMs: num(process.env.NEXT_PUBLIC_OBSERVE_MAX_PERIODIC_MS, d.maxPeriodicMs),
     movingMs: num(process.env.NEXT_PUBLIC_OBSERVE_MOVING_MS, d.movingMs),
+    history: flag(process.env.NEXT_PUBLIC_OBSERVE_HISTORY, d.history),
   };
 }
 
 export interface LookState {
   now: number;
-  /** When the last look was sent (or the camera opened / a check ended). */
+  /** When the last look request was sent (or the camera opened / a check ended). */
   lastLookAt: number;
   /** When movement was last seen between two samples. */
   lastMotionAt: number;
@@ -76,6 +90,8 @@ export interface LookState {
   repeats: number;
   /** Phase of the last look on this step. */
   phase: ObservationPhase | undefined;
+  /** Movement stopped after the last look was sent: an action has just ended. */
+  actionEnded?: boolean;
 }
 
 export type LookDecision = { look: true; trigger: ObserveTrigger; moving: boolean } | { look: false };
@@ -88,8 +104,13 @@ export function periodicWait(settings: LookSettings, repeats: number): number {
 
 export function nextLook(state: LookState, settings: LookSettings): LookDecision {
   const sinceLook = state.now - state.lastLookAt;
-  if (sinceLook < settings.minGapMs) return { look: false };
   const moving = state.now - state.lastMotionAt < settings.stillMs;
+  if (sinceLook < settings.minGapMs) {
+    // An action just ended and left a new picture: look at its result sooner (still one at a time).
+    const priority =
+      !!state.actionEnded && !moving && state.changedShare > settings.changeShare && sinceLook >= settings.priorityGapMs;
+    return priority ? { look: true, trigger: 'CHANGE', moving } : { look: false };
+  }
   // A mistake waiting for confirmation is looked at again after the gap, moving or not: the second
   // look decides whether to correct, so it must not wait for the slower moving pace.
   if (state.mistakePending) return { look: true, trigger: 'CONFIRM', moving };

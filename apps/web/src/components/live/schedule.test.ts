@@ -74,6 +74,15 @@ describe('nextLook (when the heartbeat asks Gemini)', () => {
     expect(trigger({ ...moving, lastLookAt: T - 15_000 })).toBe('MOVING moving');
   });
 
+  it('an action that just ended is looked at after the short priority gap, if the picture changed and settled', () => {
+    const ended = { actionEnded: true, changedShare: 0.02, lastLookAt: T - 2_500 };
+    expect(trigger(ended)).toBe('CHANGE');
+    expect(trigger({ ...ended, lastLookAt: T - 1_500 })).toBe('wait'); // inside the priority gap
+    expect(trigger({ ...ended, changedShare: 0.001 })).toBe('wait'); // nothing new to see
+    expect(trigger({ ...ended, lastMotionAt: T - 300 })).toBe('wait'); // not settled yet
+    expect(trigger({ ...ended, actionEnded: false })).toBe('wait'); // no action: the normal gap
+  });
+
   it('settings switch periodic and moving looks off', () => {
     const off = { ...S, periodicMs: 0, movingMs: 0 };
     expect(trigger({ lastLookAt: T - 600_000 }, off)).toBe('wait');
