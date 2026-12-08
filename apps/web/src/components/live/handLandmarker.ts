@@ -10,8 +10,10 @@ export const MEDIAPIPE_BASE = '/mediapipe';
 export interface HandDetector {
   /** Landmarks of the hands in this video frame; `at` must grow (ms). */
   detect: (video: HTMLVideoElement, at: number) => Hands;
-  /** Init time, first (warm-up) frame, then mean/max of the frames after it (ms). */
+  /** Init time, first (warm-up) frame, then count/mean/max of the frames after it (ms). */
   stats: () => { initMs: number; firstMs: number; frames: number; meanMs: number; maxMs: number; delegate: 'GPU' | 'CPU' };
+  /** Restart the frame count/mean/max (the warm-up frame stays recorded). */
+  resetStats: () => void;
   close: () => void;
 }
 
@@ -31,7 +33,7 @@ export async function loadHandDetector(prefer: 'GPU' | 'CPU' = 'GPU'): Promise<H
     return create('CPU');
   });
   const initMs = performance.now() - started;
-  let frames = 0, total = 0, max = 0, first = 0, last = -1;
+  let warm = false, frames = 0, total = 0, max = 0, first = 0, last = -1;
   return {
     detect(video, at) {
       const ts = Math.max(Math.round(at), last + 1); // MediaPipe wants strictly increasing timestamps
@@ -39,14 +41,22 @@ export async function loadHandDetector(prefer: 'GPU' | 'CPU' = 'GPU'): Promise<H
       const t0 = performance.now();
       const result = landmarker.detectForVideo(video, ts);
       const ms = performance.now() - t0;
-      if (frames++ === 0) first = ms;
-      else {
+      if (!warm) {
+        warm = true;
+        first = ms;
+      } else {
+        frames++;
         total += ms;
         max = Math.max(max, ms);
       }
       return result.landmarks.map((hand) => hand.map(({ x, y }) => ({ x, y })));
     },
-    stats: () => ({ initMs, firstMs: first, frames, meanMs: frames > 1 ? total / (frames - 1) : 0, maxMs: max, delegate }),
+    stats: () => ({ initMs, firstMs: first, frames, meanMs: frames ? total / frames : 0, maxMs: max, delegate }),
+    resetStats: () => {
+      frames = 0;
+      total = 0;
+      max = 0;
+    },
     close: () => landmarker.close(),
   };
 }

@@ -27,7 +27,7 @@ describe('flow signal source (experiment)', () => {
   it('a still textured view settles after stillMs; a blank view gives no cue', () => {
     const t = new FlowTracker();
     for (let i = 0; i <= 10; i++) t.process(frame(), i * STEP);
-    expect(t.cue(10 * STEP)).toMatchObject({ moving: false, covering: false });
+    expect(t.cue(10 * STEP)).toMatchObject({ moving: false, covering: false, withPixels: false }); // enough points
 
     const blank = new FlowTracker();
     for (let i = 0; i <= 3; i++) blank.process(frame({ flat: true }), i * STEP);

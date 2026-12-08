@@ -26,7 +26,7 @@ import { startHandSignals } from './handLandmarker';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { overlayBoxes } from './overlay';
 import { lookSettingsFromEnv } from './schedule';
-import { handSettingsFromEnv, signalSourceFromEnv } from './signals';
+import { combineCues, handSettingsFromEnv, signalSourceFromEnv } from './signals';
 import type { VoiceControl } from './useVoice';
 
 /**
@@ -37,7 +37,7 @@ import type { VoiceControl } from './useVoice';
  * approves.
  */
 const SETTINGS = lookSettingsFromEnv();
-/** EXPERIMENT (signals.ts): `pixel` by default; `hands` lazy-loads MediaPipe, `flow` runs optical flow. */
+/** EXPERIMENT (signals.ts): `pixel` by default; `hands` lazy-loads MediaPipe, `flow` runs optical flow, `combined` both. */
 const SIGNALS = signalSourceFromEnv();
 
 export function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
@@ -118,12 +118,9 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
     if (!open || !camera.ready) return;
     const canvas = document.createElement('canvas');
     const getVideo = () => videoRef.current;
-    const signals =
-      SIGNALS === 'hands'
-        ? startHandSignals(getVideo, handSettingsFromEnv())
-        : SIGNALS === 'flow'
-          ? startFlowSignals(getVideo, flowSettingsFromEnv())
-          : null;
+    const flow = SIGNALS === 'flow' || SIGNALS === 'combined' ? startFlowSignals(getVideo, flowSettingsFromEnv()) : null;
+    const hands = SIGNALS === 'hands' || SIGNALS === 'combined' ? startHandSignals(getVideo, handSettingsFromEnv()) : null;
+    const cue = flow && hands ? (now: number) => combineCues(flow.cue(now), hands.cue(now)) : (flow ?? hands)?.cue;
     const hb = new Heartbeat(stepId.current, SETTINGS, {
       now: Date.now,
       sample: () => {
@@ -141,7 +138,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
       observe,
-      signals: signals?.cue,
+      signals: cue,
       onBusy: setLooking,
       onScene: setSceneMatches,
       onSkipped: (reason, moving) => {
@@ -181,7 +178,8 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       hb.stop();
-      signals?.close();
+      flow?.close();
+      hands?.close();
       heartbeat.current = null;
     };
   }, [open, camera.ready, observe, qc, speech, videoRef]);

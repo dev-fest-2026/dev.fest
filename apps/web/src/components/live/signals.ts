@@ -1,13 +1,14 @@
 /**
  * EXPERIMENT (docs/visual-perception/EXPERIMENT-MEDIAPIPE.md): extra signals for the live heartbeat.
  * Off by default: NEXT_PUBLIC_PERCEPTION_SIGNALS=pixel keeps today's behaviour; `hands` adds a hand
- * landmark model (handLandmarker.ts), `flow` adds optical flow (flowSignals.ts). Each gives schedule.ts
- * one cue: is something moving, and how far the camera moved.
+ * landmark model (handLandmarker.ts), `flow` adds optical flow (flowSignals.ts), `combined` fuses both
+ * (combineCues). Each gives schedule.ts one cue: is something moving, and how far the camera moved.
+ * Pixel change detection (change.ts) stays the only judge of "new state" in every mode.
  *
  * Pure and general: whole-hand movement and shape change, hands leaving, hands covering the view. No
  * finger counting or finger-specific rule. No hand seen for a while → no cue, so the pixel rules apply.
  */
-export type SignalSource = 'pixel' | 'hands' | 'flow';
+export type SignalSource = 'pixel' | 'hands' | 'flow' | 'combined';
 
 export interface Point {
   x: number;
@@ -24,7 +25,8 @@ export interface SignalCue {
   covering: boolean;
   /** Camera movement since the last cue, in thumbnail pixels (change.ts), so drift is not a change. */
   shift?: { dx: number; dy: number };
-  /** Pixel motion in this sample also counts as moving (flow: a hand over a plain surface has no tracks). */
+  /** Pixel motion in this sample also counts as moving: the source cannot see the whole scene (flow with
+   * too few points, e.g. a hand over a plain surface). */
   withPixels?: boolean;
 }
 
@@ -57,7 +59,7 @@ const num = (value: string | undefined, fallback: number) => {
 /** NEXT_PUBLIC_PERCEPTION_SIGNALS (read literally so Next.js inlines it): `hands`, `flow`, else `pixel`. */
 export function signalSourceFromEnv(): SignalSource {
   const value = process.env.NEXT_PUBLIC_PERCEPTION_SIGNALS;
-  return value === 'hands' || value === 'flow' ? value : 'pixel';
+  return value === 'hands' || value === 'flow' || value === 'combined' ? value : 'pixel';
 }
 
 export function handSettingsFromEnv(): HandSettings {
@@ -135,4 +137,23 @@ export class HandTracker {
     if (now - this.seenAt > s.forgetMs) return undefined;
     return { moving: now - this.movedAt < s.leaveMs, covering: false };
   }
+}
+
+/**
+ * `combined` mode: one cue from flow and hands, so the single gate in schedule.ts sees one answer and no
+ * trigger is added. Each source contributes what only it knows:
+ * - moving: either source (flow sees objects and the camera, hands see hands over plain surfaces), so a
+ *   look waits until everything is still;
+ * - shift: flow only (camera drift); covering: hands only;
+ * - pixel motion as a fallback only when flow is weak and no hand is tracked.
+ * No cue from either → undefined, the pixel rules decide.
+ */
+export function combineCues(flow: SignalCue | undefined, hands: SignalCue | undefined): SignalCue | undefined {
+  if (!flow && !hands) return undefined;
+  return {
+    moving: !!flow?.moving || !!hands?.moving,
+    covering: !!hands?.covering,
+    ...(flow?.shift ? { shift: flow.shift } : {}),
+    withPixels: !hands && (flow?.withPixels ?? true),
+  };
 }

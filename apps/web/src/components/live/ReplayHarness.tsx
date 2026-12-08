@@ -13,7 +13,7 @@ import { Heartbeat, SAMPLE_MS } from './heartbeat';
 import { sample } from './LiveGuide';
 import { parseActions, scoreReplay, type Action, type ReplayLook, type ReplayScore } from './replay';
 import { lookSettingsFromEnv } from './schedule';
-import { handSettingsFromEnv, HandTracker, type SignalSource } from './signals';
+import { combineCues, handSettingsFromEnv, HandTracker, type SignalSource } from './signals';
 
 /**
  * EXPERIMENT (dev only): replays a local clip through the real Heartbeat with each signal source,
@@ -66,7 +66,10 @@ async function replay(
   const canvas = document.createElement('canvas');
   const hands = new HandTracker(handSettingsFromEnv());
   const flowSettings = flowSettingsFromEnv();
-  const flow = source === 'flow' ? new FlowTracker(flowSettings) : null;
+  const flow = source === 'flow' || source === 'combined' ? new FlowTracker(flowSettings) : null;
+  const useHands = (source === 'hands' || source === 'combined') && !!detector;
+  const handCue = (at: number) => (useHands ? hands.update(detector!.detect(video, at), at) : undefined);
+  if (useHands) detector!.resetStats();
   const flowCanvas = document.createElement('canvas');
   const flowCost = { frames: 0, total: 0, max: 0 };
   const looks: ReplayLook[] = [];
@@ -109,11 +112,14 @@ async function replay(
     onSkipped: () => skipped++,
     onError: () => {},
     onScene: () => {},
-    signals: flow
-      ? (at) => flow.cue(at)
-      : detector && source === 'hands'
-        ? (at) => hands.update(detector.detect(video, at), at)
-        : undefined,
+    signals:
+      flow && useHands
+        ? (at) => combineCues(flow.cue(at), handCue(at))
+        : flow
+          ? (at) => flow.cue(at)
+          : useHands
+            ? handCue
+            : undefined,
   });
   const end = await duration(video);
   // Flow tracks every frame at its own rate (rounded up so frames divide SAMPLE_MS); the heartbeat
@@ -153,7 +159,7 @@ async function replay(
     looks,
     skipped,
     tickMs: { mean: total / ticks, max },
-    hands: source === 'hands' ? detector?.stats() : undefined,
+    hands: useHands ? detector?.stats() : undefined,
     flow: flow ? { frames: flowCost.frames, meanMs: flowCost.total / Math.max(1, flowCost.frames), maxMs: flowCost.max } : undefined,
   };
 }
@@ -279,6 +285,8 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       const detector = await loadHandDetector(delegate);
       setBusy('hands');
       results.push(await replay(v, 'hands', actions, Number(latency), detector));
+      setBusy('combined');
+      results.push(await replay(v, 'combined', actions, Number(latency), detector));
       detector.close();
       setRuns(results);
       const report = { clip: name, duration: v.duration, actions, latencyMs: Number(latency), download: mediapipeBytes(), runs: results };
@@ -293,7 +301,7 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
 
   return (
     <Stack spacing={2} sx={{ p: 2, maxWidth: 900 }}>
-      <Typography variant="h5">Replay: pixel vs flow vs hands (experiment, Gemini mocked)</Typography>
+      <Typography variant="h5">Replay: pixel vs flow vs hands vs combined (experiment, Gemini mocked)</Typography>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
         <TextField size="small" label="Clip name" value={clipName} onChange={(e) => setClipName(e.target.value)} disabled={recording} />
         <Button variant="contained" color={recording ? 'error' : 'primary'} onClick={() => (recording ? recorder.current?.stop() : void record())}>
@@ -334,7 +342,7 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       />
       <TextField label="Mocked answer time (ms)" value={latency} onChange={(e) => setLatency(e.target.value)} sx={{ width: 220 }} />
       <Button variant="contained" disabled={!src || !!busy} onClick={() => void run()} sx={{ alignSelf: 'start' }}>
-        {busy ? `Running: ${busy}…` : 'Run all three'}
+        {busy ? `Running: ${busy}…` : 'Run all four'}
       </Button>
       {error && <Alert severity="error">{error}</Alert>}
       {runs.length > 0 && (

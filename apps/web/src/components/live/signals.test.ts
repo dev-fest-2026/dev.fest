@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LOOK_SETTINGS, nextLook, type LookState } from './schedule';
 import {
+  combineCues,
   coverage,
   DEFAULT_HAND_SETTINGS,
   handShift,
@@ -31,6 +32,8 @@ describe('hand signals (experiment)', () => {
     expect(signalSourceFromEnv()).toBe('hands');
     vi.stubEnv('NEXT_PUBLIC_PERCEPTION_SIGNALS', 'flow');
     expect(signalSourceFromEnv()).toBe('flow');
+    vi.stubEnv('NEXT_PUBLIC_PERCEPTION_SIGNALS', 'combined');
+    expect(signalSourceFromEnv()).toBe('combined');
     vi.stubEnv('NEXT_PUBLIC_PERCEPTION_SIGNALS', 'opencv');
     expect(signalSourceFromEnv()).toBe('pixel');
   });
@@ -73,6 +76,33 @@ describe('hand signals (experiment)', () => {
     expect(run([[big]])[0]?.covering).toBe(false); // off by default
     expect(run([[big]], { ...S, coverShare: 0.35 })[0]?.covering).toBe(true);
     expect(run([[hand(0.3, 0.3)]], { ...S, coverShare: 0.35 })[0]?.covering).toBe(false);
+  });
+});
+
+describe('combined cue (flow + hands)', () => {
+  const flow = (moving: boolean, withPixels = false) => ({ moving, covering: false, shift: { dx: 1, dy: 0 }, withPixels });
+  const hands = (moving: boolean, covering = false) => ({ moving, covering });
+
+  it('no cue from either source leaves the pixel rules in charge', () => {
+    expect(combineCues(undefined, undefined)).toBeUndefined();
+  });
+
+  it('moving if either source sees movement; still only when both are', () => {
+    expect(combineCues(flow(true), hands(false))!.moving).toBe(true);
+    expect(combineCues(flow(false), hands(true))!.moving).toBe(true);
+    expect(combineCues(flow(false), hands(false))!.moving).toBe(false);
+  });
+
+  it('camera drift comes from flow only, covering from hands only', () => {
+    expect(combineCues(flow(false), hands(false, true))).toMatchObject({ shift: { dx: 1, dy: 0 }, covering: true });
+    expect(combineCues(undefined, hands(false)))!.not.toHaveProperty('shift');
+  });
+
+  it('pixel motion is a fallback only when flow is weak and no hand is tracked', () => {
+    expect(combineCues(flow(false, true), undefined)!.withPixels).toBe(true);
+    expect(combineCues(flow(false, false), undefined)!.withPixels).toBe(false);
+    expect(combineCues(flow(false, true), hands(false))!.withPixels).toBe(false);
+    expect(combineCues(undefined, hands(false))!.withPixels).toBe(false);
   });
 });
 

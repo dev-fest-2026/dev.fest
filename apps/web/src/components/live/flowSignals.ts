@@ -76,6 +76,8 @@ export class FlowTracker {
   private shift = { dx: 0, dy: 0 };
   /** Too few trackable points (blank view): no cue, the pixel rules decide. */
   private blind = true;
+  /** Fewer points than minPoints were tracked: pixel motion must also count (withPixels). */
+  private weak = true;
   /** Local movement since the last reset, for logs (and a possible later movement summary). */
   readonly summary = new MotionSummary();
   last: MotionSample | null = null;
@@ -100,6 +102,7 @@ export class FlowTracker {
     this.shift = { dx: this.shift.dx + shift.dx, dy: this.shift.dy + shift.dy };
     this.summary.add(sample, at);
     this.points = tracks.filter((t) => t.ok).map((t) => t.to);
+    this.weak = this.points.length < s.minPoints;
   }
 
   /** Cue for a heartbeat sample; the camera shift is handed over once, in thumbnail pixels. */
@@ -108,7 +111,7 @@ export class FlowTracker {
     const k = THUMB_W / FLOW_W;
     const shift = { dx: this.shift.dx * k, dy: this.shift.dy * k };
     this.shift = { dx: 0, dy: 0 };
-    return { moving: now - this.movedAt < this.settings.stillMs, covering: false, shift, withPixels: true };
+    return { moving: now - this.movedAt < this.settings.stillMs, covering: false, shift, withPixels: this.weak };
   }
 
   private detect(frame: Gray, at: number): void {
