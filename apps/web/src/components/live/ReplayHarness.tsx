@@ -20,7 +20,9 @@ import { handSettingsFromEnv, HandTracker, type SignalSource } from './signals';
  * Gemini mocked, on a simulated clock (one sample per 400 ms of clip time; flow also tracks the frames
  * in between at its own rate). Clips stay on this machine:
  * pick a file, or put it in public/replay/ (git-ignored) and open /dev/replay?clip=/replay/name.mp4.
- * Mark each action by holding Space while the clip plays (or type "2-3.5, 6-7.2").
+ * Mark each action by holding Space while the clip plays (or type "2-3.5, 6-7.2"). Or record a clip
+ * here with the camera and hold Space during each action while recording; "Save" downloads the clip and
+ * its marks (put them in public/replay/ to replay them later). Nothing is uploaded.
  */
 interface Run {
   source: SignalSource;
@@ -176,6 +178,14 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const markStart = useRef<number | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [clipName, setClipName] = useState('clip1-finger');
+  const preview = useRef<HTMLVideoElement>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const recordedAt = useRef(0);
+  const [recorded, setRecorded] = useState<Blob | null>(null);
+  /** Mark times: seconds since recording started, or the playing clip's time. */
+  const markTime = () => (recorder.current ? (performance.now() - recordedAt.current) / 1000 : video.current?.currentTime ?? null);
 
   // ?clip=/replay/x.mp4, with marks from /replay/x.marks.json if that exists.
   useEffect(() => {
@@ -186,17 +196,20 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       .catch(() => {});
   }, [clip]);
 
-  // Hold Space while an action happens (clip playing).
+  // Hold Space while an action happens (clip playing, or while recording).
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat || !video.current || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code !== 'Space' || e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const at = markTime();
+      if (at === null) return;
       e.preventDefault();
-      markStart.current = video.current.currentTime;
+      markStart.current = at;
     };
     const up = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || markStart.current === null || !video.current) return;
+      const at = markTime();
+      if (e.code !== 'Space' || markStart.current === null || at === null) return;
       e.preventDefault();
-      const range = `${markStart.current.toFixed(2)}-${video.current.currentTime.toFixed(2)}`;
+      const range = `${markStart.current.toFixed(2)}-${at.toFixed(2)}`;
       markStart.current = null;
       setMarks((m) => (m.trim() ? `${m.trim()}, ${range}` : range));
     };
@@ -207,6 +220,47 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       window.removeEventListener('keyup', up);
     };
   }, []);
+
+  async function record() {
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+      if (preview.current) preview.current.srcObject = stream;
+      const rec = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const clipBlob = new Blob(chunks, { type: 'video/webm' });
+        setRecorded(clipBlob);
+        setSrc(URL.createObjectURL(clipBlob));
+        setName(`${clipName}.webm`);
+        recorder.current = null;
+        setRecording(false);
+      };
+      setMarks('');
+      setRuns([]);
+      rec.start();
+      recordedAt.current = performance.now();
+      recorder.current = rec;
+      setRecording(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function save() {
+    if (!recorded) return;
+    const download = (data: Blob, file: string) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(data);
+      a.download = file;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+    download(recorded, `${clipName}.webm`);
+    download(new Blob([JSON.stringify(parseActions(marks))], { type: 'application/json' }), `${clipName}.marks.json`);
+  }
 
   async function run() {
     const v = video.current;
@@ -238,6 +292,17 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
   return (
     <Stack spacing={2} sx={{ p: 2, maxWidth: 900 }}>
       <Typography variant="h5">Replay: pixel vs flow vs hands (experiment, Gemini mocked)</Typography>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <TextField size="small" label="Clip name" value={clipName} onChange={(e) => setClipName(e.target.value)} disabled={recording} />
+        <Button variant="contained" color={recording ? 'error' : 'primary'} onClick={() => (recording ? recorder.current?.stop() : void record())}>
+          {recording ? 'Stop recording' : 'Record with camera'}
+        </Button>
+        <Button variant="outlined" disabled={recording || !recorded} onClick={save}>
+          Save clip + marks
+        </Button>
+      </Stack>
+      <video ref={preview} autoPlay muted playsInline style={{ display: recording ? 'block' : 'none', width: '100%', maxWidth: 640 }} />
+      {recording && <Alert severity="info">Recording: hold Space during each action, release when it ends.</Alert>}
       <Button component="label" variant="outlined" sx={{ alignSelf: 'start' }}>
         Choose clip (stays on this computer)
         <input
