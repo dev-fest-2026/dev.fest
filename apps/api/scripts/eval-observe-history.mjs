@@ -25,6 +25,9 @@ const { values: args } = parseArgs({
     delay: { type: 'string', default: '0' },
     retries: { type: 'string', default: '3' },
     truth: { type: 'string' },
+    // Names the evidence variant of the looks file, so arm B answers of two buffer policies are kept apart.
+    tag: { type: 'string', default: '' },
+    arms: { type: 'string', default: 'A,B' },
   },
 });
 if (!args.looks) {
@@ -70,8 +73,8 @@ async function ask(key, look, memory, withHistory) {
     if (calls > 0) await sleep(Number(args.delay));
     calls++;
     try {
-      const { data, model, latencyMs, fallback } = await analyseFrame(gemini, step, jpeg(look.jpeg), [], memory, earlier);
-      return (cache[key] = { data, model, latencyMs, fallback });
+      const { data, model, latencyMs, fallback, tokens } = await analyseFrame(gemini, step, jpeg(look.jpeg), [], memory, earlier);
+      return (cache[key] = { data, model, latencyMs, fallback, tokens });
     } catch (error) {
       const msg = String(error?.message ?? error);
       const busy = /429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|overloaded|rate/i.test(msg);
@@ -90,12 +93,13 @@ async function ask(key, look, memory, withHistory) {
 const ended = (i) => exp.marks.filter((m) => m.end > (i ? exp.looks[i - 1].at : -1) && m.end <= exp.looks[i].at);
 const during = (t) => exp.marks.some((m) => t >= m.start && t <= m.end);
 
-const arms = { A: { history: false }, B: { history: true } };
+const clipName = String(exp.clip ?? args.looks).split(/[\\/]/).pop().replace(/^frames-|\.json$/g, '');
+const arms = Object.fromEntries(args.arms.split(',').map((a) => [a, { history: a !== 'A' }]));
 const rows = [];
 for (const [arm, { history }] of Object.entries(arms)) {
   let memory = null;
   for (const [i, look] of exp.looks.entries()) {
-    const key = `${OBSERVE_PROMPT_VERSION}:${arm}:${look.at}:${look.frame}`;
+    const key = `${OBSERVE_PROMPT_VERSION}:${clipName}:${args.step}:${arm}${history && args.tag ? `:${args.tag}` : ''}:${look.at}:${look.frame}`;
     const a = await ask(key, look, memory, history);
     const row = { arm, look: i + 1, at: look.at, trigger: look.trigger, earlier: history ? look.previous.length : 0, actionEnded: ended(i).length > 0, midAction: during(look.at), truth: truthAt(look.at) };
     if (a.error) {
@@ -104,7 +108,7 @@ for (const [arm, { history }] of Object.entries(arms)) {
     }
     const d = decide(step, a.data, memory, undefined, look.moving);
     memory = d.result.memory;
-    rows.push({ ...row, candidate: d.candidate, change: d.result.change ?? '', latencyMs: a.latencyMs, model: a.model });
+    rows.push({ ...row, candidate: d.candidate, change: d.result.change ?? '', latencyMs: a.latencyMs, model: a.model, promptTokens: a.tokens?.prompt });
   }
 }
 
@@ -127,13 +131,15 @@ const summary = Object.fromEntries(
       missedMistakes: judged.filter((x) => x.truth === 'MISTAKE' && x.candidate !== 'MISTAKE').length,
       uncertain: ok.filter((x) => x.candidate === 'UNCERTAIN').length,
       medianLatencyMs: median(ok.map((x) => x.latencyMs)),
+      medianPromptTokens: median(ok.map((x) => x.promptTokens).filter((x) => x != null)),
+      earlierFramesSent: ok.reduce((n, x) => n + x.earlier, 0),
       models: [...new Set(ok.map((x) => x.model))],
     }];
   }),
 );
 
-console.table(rows.map(({ latencyMs, model, ...r }) => r));
-console.log(JSON.stringify({ prompt: OBSERVE_PROMPT_VERSION, step: args.step, replay: exp.summary, callsThisRun: calls, summary }, null, 1));
+console.table(rows.map(({ latencyMs, model, promptTokens, ...r }) => r));
+console.log(JSON.stringify({ prompt: OBSERVE_PROMPT_VERSION, clip: clipName, tag: args.tag, step: args.step, replay: exp.summary, callsThisRun: calls, summary }, null, 1));
 if (args.save) {
   writeFileSync(args.save, JSON.stringify({ savedAt: new Date().toISOString(), answers: cache }, null, 1));
   console.log(`answers saved to ${args.save}`);
