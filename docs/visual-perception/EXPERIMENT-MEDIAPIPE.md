@@ -253,3 +253,13 @@ Flow does **worse** than pixel when only the camera moves: it sends a CHANGE loo
 Flow's shorter settle time (0.6 s) then turns each pan into an early CHANGE look.
 
 **Updated recommendation:** merge nothing yet. Flow needs a camera-motion fix first and a re-run on all three clips.
+
+**Clip 4 (slow camera moves only):** 97 s, with no actions. The camera made 4–5 slow, small moves, each followed by a hold.
+
+| | pixel | flow | hands | combined |
+|---|---|---|---|---|
+| Looks (all wasted, all CHANGE) | 10 | 11 | 10 (= pixel) | 11 (= flow) |
+
+Slow moves do not help: both modes look at almost every gap (~8.4 s). That is about twice the number of moves, so even the holds are seen as new states. The move speed is therefore not the main cause. Most likely the view after a move differs from the last observed frame by more than drift compensation recovers, and pixel has the same weakness.
+
+The fix belongs in the change test: re-align the thumbnail to the observed frame over a wider range, or accept a camera-only change as "same state". Faster tracking alone will not fix it.
