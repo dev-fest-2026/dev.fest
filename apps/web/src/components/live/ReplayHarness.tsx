@@ -240,6 +240,8 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       };
       setMarks('');
       setRuns([]);
+      // Space must reach the page, not click the focused button or type into a field.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       rec.start();
       recordedAt.current = performance.now();
       recorder.current = rec;
@@ -302,7 +304,11 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
         </Button>
       </Stack>
       <video ref={preview} autoPlay muted playsInline style={{ display: recording ? 'block' : 'none', width: '100%', maxWidth: 640 }} />
-      {recording && <Alert severity="info">Recording: hold Space during each action, release when it ends.</Alert>}
+      {recording && (
+        <Alert severity="info">
+          Recording: hold Space during each action, release when it ends. Marked so far: {marks.trim() ? marks.split(',').length : 0}
+        </Alert>
+      )}
       <Button component="label" variant="outlined" sx={{ alignSelf: 'start' }}>
         Choose clip (stays on this computer)
         <input
