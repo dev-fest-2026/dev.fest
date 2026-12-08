@@ -11,7 +11,8 @@ import { nextLook, type LookSettings } from './schedule';
  * - one look in flight; it is claimed before the first await (H1, H2); the gap counts from when a look
  *   is sent, so a slow answer does not stretch the cadence to gap + answer time;
  * - while a look is in flight or held back, keyframes of the action are kept (evidence.ts) and go
- *   with the next look as earlier frames; when an action ends, its look gets priority (schedule.ts);
+ *   with the next look as earlier frames (whenever the picture shows something new); when an action
+ *   ends, its look gets priority (schedule.ts);
  * - pause reasons (a check, speech, a hidden tab, watching off, signed out) stop new looks (H3, H6);
  * - every step change, check or stop bumps a generation, so a late answer is dropped (H3, H4, H7);
  * - failures back off: 6 s, 12 s, then 15 s between automatic looks; 409 asks the page to resync,
@@ -119,7 +120,7 @@ export class Heartbeat {
     this.phase = undefined;
     this.repeats = 0;
     this.observed = this.previous;
-    this.evidence.clear();
+    this.evidence.clear(this.previous);
   }
 
   pause(reason: PauseReason): void {
@@ -128,7 +129,7 @@ export class Heartbeat {
     // An answer that arrives once a check has started is about a picture the check replaces.
     if (reason === 'check') {
       this.generation++;
-      this.evidence.clear();
+      this.evidence.clear(this.previous);
     }
   }
 
@@ -159,14 +160,17 @@ export class Heartbeat {
     if (settled) this.settledAt = now;
     this.wasMoving = moving;
     this.previous = current;
-    this.observed ??= current; // baseline when the camera opens: no call for the first picture
+    if (!this.observed) {
+      this.observed = current; // baseline when the camera opens: no call for the first picture
+      this.evidence.clear(current);
+    }
     // Plain test first (cheap); only a picture that looks changed gets the sub-pixel-tolerant test.
     const plain = changedShare(this.observed, current);
     const share = plain > this.settings.changeShare ? tolerantChangedShare(this.observed, current) : plain;
     this.reportScene(!moving && share <= this.settings.changeShare);
 
     if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) {
-      this.keep(now, moving, settled);
+      this.keep(now, current);
       return;
     }
     const decision = nextLook(
@@ -183,15 +187,14 @@ export class Heartbeat {
       this.settings,
     );
     if (decision.look) void this.look(decision.trigger, decision.moving);
-    else this.keep(now, moving, settled);
+    else this.keep(now, current);
   }
 
-  /** Evidence while no look is taken: a keyframe when the scene settles, or now and then while it moves. */
-  private keep(now: number, moving: boolean, settled: boolean): void {
+  /** Evidence while no look is taken: a keyframe whenever the picture shows something new (evidence.ts). */
+  private keep(now: number, current: Thumb): void {
     if (!this.settings.history || !this.deps.keyframe || this.capturing || this.budgetOut) return;
     if ([...this.paused].some((r) => r !== 'speech')) return; // speech: the person may still be working
-    const reason = this.evidence.wants(now, moving, settled);
-    if (!reason) return;
+    if (!this.evidence.wants(now, current, this.settings.changeShare)) return;
     this.capturing = true;
     const generation = this.generation;
     void this.deps
@@ -199,7 +202,7 @@ export class Heartbeat {
       .then((frame) => {
         // A keyframe that finished after a look was sent belongs to before that look: not kept.
         if (frame && generation === this.generation && !this.stopped && now > this.lastLookAt)
-          this.evidence.add({ frame, at: now, reason });
+          this.evidence.add({ frame, at: now, thumb: current });
       })
       .catch(() => undefined) // evidence is optional: a failed keyframe is simply not kept
       .finally(() => (this.capturing = false));
@@ -229,7 +232,9 @@ export class Heartbeat {
       // The gap counts from the request, so a slow answer does not delay the next look further.
       this.lastLookAt = this.deps.now();
       // Keyframes taken after the last movement show the same still picture as this frame: dropped.
-      const previousFrames = this.settings.history ? this.evidence.take(this.lastLookAt, this.movedAt) : [];
+      const previousFrames = this.settings.history
+        ? this.evidence.take(this.lastLookAt, snapshot, this.settings.changeShare)
+        : (this.evidence.clear(snapshot), []);
       const result = await this.deps.observe({
         stepId: this.stepId,
         frame: shot.frame,
