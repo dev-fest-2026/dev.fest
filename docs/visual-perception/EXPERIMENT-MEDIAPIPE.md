@@ -237,3 +237,19 @@ What a clip set should show (to fill in):
 - Combined behaves exactly like hands. While a hand is tracked, the hand cue dominates and flow adds nothing on these clips.
 
 **Recommendation:** do not merge hands or combined. Flow is the only candidate, behind the flag, off by default, after one more clip with only camera movement (the drift case is still unmeasured). Keep all four modes on this branch for benchmarking.
+
+**Clip 3 (camera only):** 92.7 s, with no actions, so every look is wasted. The camera was panned and shaken a few times over a still desk.
+
+| | pixel | flow | hands | combined |
+|---|---|---|---|---|
+| Looks (all wasted) | 6 | **10** | 6 | 10 |
+| Triggers | 4 CHANGE, 2 MOVING | 10 CHANGE | same as pixel (no hand seen) | same as flow |
+
+Flow does **worse** than pixel when only the camera moves: it sends a CHANGE look at almost every gap. Drift compensation is not removing camera moves. There are two likely causes, which still need diagnosing:
+
+- Drift is not added up when there is no camera model (fast pans, many lost points).
+- After a pan the view really is different, beyond the ±3 px search.
+
+Flow's shorter settle time (0.6 s) then turns each pan into an early CHANGE look.
+
+**Updated recommendation:** merge nothing yet. Flow needs a camera-motion fix first and a re-run on all three clips.
