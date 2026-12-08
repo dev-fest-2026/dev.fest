@@ -57,4 +57,13 @@ describe('flow signal source (experiment)', () => {
     for (let i = 1; i <= 8; i++) t.process(frame({ patch: 8 }), (14 + i) * STEP);
     expect(t.cue(22 * STEP)!.moving).toBe(false);
   });
+
+  it('trusts the drift of a measured pan, not of a frame where most tracks were lost', () => {
+    const t = new FlowTracker();
+    for (let i = 0; i <= 5; i++) t.process(frame({ dx: 2 * i }), i * STEP);
+    expect(t.cue(5 * STEP)!.shiftTrusted).toBe(true);
+    // An unrelated view (a large jump): most tracks fail, the drift cannot be trusted.
+    t.process(frame({ dx: 60, dy: 37 }), 6 * STEP);
+    expect(t.cue(6 * STEP)?.shiftTrusted ?? false).toBe(false);
+  });
 });

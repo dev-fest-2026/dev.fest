@@ -25,6 +25,9 @@ export interface SignalCue {
   covering: boolean;
   /** Camera movement since the last cue, in thumbnail pixels (change.ts), so drift is not a change. */
   shift?: { dx: number; dy: number };
+  /** False when part of `shift` was not measured well (camera moved with no reliable model): the
+   * heartbeat then keeps the plain change test until the next look. */
+  shiftTrusted?: boolean;
   /** Pixel motion in this sample also counts as moving: the source cannot see the whole scene (flow with
    * too few points, e.g. a hand over a plain surface). */
   withPixels?: boolean;

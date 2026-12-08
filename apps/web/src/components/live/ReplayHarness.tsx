@@ -10,6 +10,7 @@ import { measureQuality } from '../camera/quality';
 import { FLOW_H, FLOW_W, flowSettingsFromEnv, FlowTracker, readGray } from './flowSignals';
 import { loadHandDetector, type HandDetector } from './handLandmarker';
 import { Heartbeat, SAMPLE_MS } from './heartbeat';
+import { changedShare, THUMB_H, THUMB_W, type Thumb } from './change';
 import { sample } from './LiveGuide';
 import { parseActions, scoreReplay, type Action, type ReplayLook, type ReplayScore } from './replay';
 import { lookSettingsFromEnv } from './schedule';
@@ -56,6 +57,17 @@ async function duration(video: HTMLVideoElement): Promise<number> {
   return video.duration;
 }
 
+/** Best shift within ±10 thumbnail px and the share there (diagnostic only). */
+function wideAlign(a: Thumb, b: Thumb) {
+  let best = { share: 1, dx: 0, dy: 0 };
+  for (let dy = -10; dy <= 10; dy++)
+    for (let dx = -10; dx <= 10; dx++) {
+      const share = changedShare(a, b, THUMB_W, THUMB_H, 0, { dx, dy });
+      if (share < best.share) best = { share, dx, dy };
+    }
+  return best;
+}
+
 async function replay(
   video: HTMLVideoElement,
   source: SignalSource,
@@ -77,6 +89,7 @@ async function replay(
   let now = 0;
   let skipped = 0;
   let lastAnsweredAt = -Infinity;
+  const hbRef: { hb?: Heartbeat } = {};
   const hb = new Heartbeat('replay', lookSettingsFromEnv(), {
     now: () => now,
     sample: () => sample(video, canvas),
@@ -88,7 +101,10 @@ async function replay(
     observe: (req) =>
       new Promise<ObservationResult>((resolve) => {
         const at = now / 1000;
-        looks.push({ at, trigger: req.trigger, moving: req.moving, motion: flow?.summary.summary() });
+        const d = hbRef.hb?.diag;
+        // Diagnostic: the share at the best shift within ±10 px tells whether alignment alone explains the change.
+        const diag = d && { share: d.share, lookShare: d.lookShare, drift: d.drift, wide: wideAlign(d.observed, d.current) };
+        looks.push({ at, trigger: req.trigger, moving: req.moving, motion: flow?.summary.summary(), diag });
         flow?.summary.reset();
         const sawAction = actions.some((a) => a.end > lastAnsweredAt && a.end <= at);
         lastAnsweredAt = at;
@@ -121,6 +137,7 @@ async function replay(
             ? handCue
             : undefined,
   });
+  hbRef.hb = hb;
   const end = await duration(video);
   // Flow tracks every frame at its own rate (rounded up so frames divide SAMPLE_MS); the heartbeat
   // samples every SAMPLE_MS.
@@ -277,17 +294,25 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
     try {
       const actions = parseActions(marks);
       v.pause();
-      setBusy('pixel');
-      const results = [await replay(v, 'pixel', actions, Number(latency), null)];
-      setBusy('flow');
-      results.push(await replay(v, 'flow', actions, Number(latency), null));
-      setBusy('loading hand model');
-      const detector = await loadHandDetector(delegate);
-      setBusy('hands');
-      results.push(await replay(v, 'hands', actions, Number(latency), detector));
-      setBusy('combined');
-      results.push(await replay(v, 'combined', actions, Number(latency), detector));
-      detector.close();
+      // `?modes=pixel,flow` runs a subset (hands are skipped when no hand mode is asked for).
+      const asked = new URLSearchParams(window.location.search).get('modes')?.split(',');
+      const want = (m: SignalSource) => !asked || asked.includes(m);
+      const results: Run[] = [];
+      for (const m of ['pixel', 'flow'] as const)
+        if (want(m)) {
+          setBusy(m);
+          results.push(await replay(v, m, actions, Number(latency), null));
+        }
+      if (want('hands') || want('combined')) {
+        setBusy('loading hand model');
+        const detector = await loadHandDetector(delegate);
+        for (const m of ['hands', 'combined'] as const)
+          if (want(m)) {
+            setBusy(m);
+            results.push(await replay(v, m, actions, Number(latency), detector));
+          }
+        detector.close();
+      }
       setRuns(results);
       const report = { clip: name, duration: v.duration, actions, latencyMs: Number(latency), download: mediapipeBytes(), runs: results };
       (window as unknown as { __replay: unknown }).__replay = report;

@@ -284,6 +284,33 @@ describe('heartbeat controller', () => {
     expect(t.deps.onScene).toHaveBeenLastCalledWith(false);
   });
 
+  describe('EXPERIMENT: comparison while flow measured the camera (shiftTrusted)', () => {
+    // Parallax-like view: the top half moved by 1 px, the bottom half did not. No single shift explains it.
+    const parallax = new Float32Array(THUMB_W * THUMB_H);
+    for (let y = 0; y < THUMB_H; y++)
+      for (let x = 0; x < THUMB_W; x++) parallax[y * THUMB_W + x] = STILL[y * THUMB_W + (y < THUMB_H / 2 ? Math.max(0, x - 1) : x)]!;
+    const looksAfter = async (frame: Float32Array, shiftTrusted: boolean) => {
+      const t = setup();
+      t.deps.signals = vi.fn(() => ({ moving: false, covering: false, shift: { dx: 0, dy: 0 }, shiftTrusted }));
+      await wait(SAMPLE_MS); // baseline
+      t.show(frame);
+      await wait(SETTINGS.minGapMs + 2 * SAMPLE_MS);
+      return t.requests.filter((r) => r.trigger === 'CHANGE').length;
+    };
+
+    it('a view off by a pixel in places is not a change while the drift is trusted', async () => {
+      expect(await looksAfter(parallax, true)).toBe(0);
+    });
+
+    it('falls back to the plain test when the drift was not measured well', async () => {
+      expect(await looksAfter(parallax, false)).toBe(1);
+    });
+
+    it('a real change still counts while the drift is trusted', async () => {
+      expect(await looksAfter(CHANGED, true)).toBe(1);
+    });
+  });
+
   it('EXPERIMENT: with withPixels, pixel motion counts as moving even when the cue says still', async () => {
     const t = setup();
     t.deps.signals = vi.fn(() => ({ moving: false, covering: false, withPixels: true }));

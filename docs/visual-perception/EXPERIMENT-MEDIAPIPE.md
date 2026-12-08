@@ -263,3 +263,37 @@ Flow's shorter settle time (0.6 s) then turns each pan into an early CHANGE look
 Slow moves do not help: both modes look at almost every gap (~8.4 s). That is about twice the number of moves, so even the holds are seen as new states. The move speed is therefore not the main cause. Most likely the view after a move differs from the last observed frame by more than drift compensation recovers, and pixel has the same weakness.
 
 The fix belongs in the change test: re-align the thumbnail to the observed frame over a wider range, or accept a camera-only change as "same state". Faster tracking alone will not fix it.
+
+## Frame alignment with flow's camera estimate
+
+### Root cause (measured on clip 4, at each look)
+
+- **Flow's drift is right.** It matches the best brute-force alignment within ±10 px to about 1 px (for example, flow 5.6 px against best 6 px).
+- **The alignment is not the problem.** Even at the best whole-pixel shift, 12–25% of pixels still change after a camera move, and 4–6% at looks without a measurable move. The threshold is 0.5%.
+- **The leftover change sits on edges.** 60–100% of the changed pixels lie on edges. Fitting a brightness gain changes nothing. Allowing ±1 px local tolerance cuts the residual about 10× (20% → 2%, 12% → 0.2%).
+
+So the false changes are edges off by a sub-pixel amount, plus slight parallax. Correcting the shift alone cannot remove them.
+
+### Fix (flow and combined modes only; pixel mode unchanged)
+
+- **`alignedChangedShare` (`change.ts`).** It aligns on the drift (±1 px). A pixel counts only if none of its 3×3 neighbours in the other frame matches it, checked in both directions (added or removed).
+- **Confidence gate.** `FlowTracker` marks a cue's shift untrusted when the camera moved in a frame without a reliable model (fewer than 60% inliers, too many tracks lost, or too few points). From then until the next look, the heartbeat keeps the existing test (the ±3 px test, centred on the drift when there is one).
+- **Tests (80 pass).** On sub-pixel-rendered scenes, the aligned test still counts:
+  - a 3×6 px part that appeared or disappeared during a move
+  - a part moved by 3 px, with or without a camera move
+  - a recoloured part
+  - a parallax-like view when the drift is untrusted (it falls back to the plain test)
+
+  A stricter variant (a pixel must fail in *both* directions) hid a small part, so it was rejected.
+
+### Re-run (flow mode, mocked Gemini)
+
+| Clip | Before: looks / wasted | After: looks / wasted | Notes |
+|---|---|---|---|
+| 4: slow camera, no actions | 11 / 11 | 10 / 10 | Residual drops 10×, to 0.5–0.9% at most looks. Still just above 0.5% |
+| 3: fast camera, no actions | 10 / 10 | 10 / 10 | Residual 20–40% after fast moves: not sub-pixel error; the plain test is correctly kept |
+| 2: finger, 7 actions | 12 / 6 | 10 / 4 | Useful 6 → 6, covered 6/7 → 6/7, **mid-action 1 → 3**, mean delay 2.26 → 3.73 s (median 2.58 s) |
+
+**Reading:** the root cause is confirmed and the fix removes most of the edge noise without hiding the small changes tested. On these clips it saves only 1–2 looks, because the remaining residual sits just above the 0.5% threshold. On clip 2 it moved looks into actions (3 mid-action). Lowering sensitivity further would start hiding small parts, which the tests forbid, so I have not tuned it to the clips.
+
+**Recommendation:** keep it on the branch, flag-only. Do not merge. A real gain needs a different decision rule (for example, tell the model that the camera moved instead of skipping the look), not a looser pixel test.

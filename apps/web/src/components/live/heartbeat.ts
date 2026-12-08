@@ -1,5 +1,5 @@
 import type { ObservationPhase, ObservationResult, ObserveTrigger, StepMemory } from '@guidelens/shared';
-import { changedShare, motion, type Thumb } from './change';
+import { alignedChangedShare, changedShare, motion, type Thumb } from './change';
 import { nextLook, type LookSettings } from './schedule';
 import type { SignalCue } from './signals';
 
@@ -80,6 +80,12 @@ export class Heartbeat {
   private sceneMatches: boolean | null = null;
   /** EXPERIMENT: camera drift (thumbnail px) since the observed frame, from a flow source. */
   private drift = { dx: 0, dy: 0 };
+  /** EXPERIMENT: counts cues whose drift was not measured well; equal to `taintObserved` while every
+   * drift since the observed frame is trusted. */
+  private taint = 0;
+  private taintObserved = 0;
+  /** EXPERIMENT diagnostics (replay harness): the last sample's inputs to the change test. */
+  diag: { observed: Thumb; current: Thumb; share: number; lookShare: number; drift: { dx: number; dy: number } } | null = null;
 
   constructor(
     private stepId: string,
@@ -112,6 +118,7 @@ export class Heartbeat {
     this.repeats = 0;
     this.observed = this.previous;
     this.drift = { dx: 0, dy: 0 };
+    this.taintObserved = this.taint;
   }
 
   pause(reason: PauseReason): void {
@@ -150,10 +157,21 @@ export class Heartbeat {
     const signal = this.deps.signals?.(now); // every sample, so tracking stays continuous
     const cue = signal?.withPixels && moving ? { ...signal, moving: true } : signal;
     if (cue?.shift) this.drift = { dx: this.drift.dx + cue.shift.dx, dy: this.drift.dy + cue.shift.dy };
+    if (cue?.shift && cue.shiftTrusted === false) this.taint++;
     // With a known camera drift, a view that only moved is not a new state. Compensation only ever
     // lowers the share, so a wrong drift (a large hand taken for the camera) cannot invent a change.
-    const drifted = Math.round(this.drift.dx) !== 0 || Math.round(this.drift.dy) !== 0;
-    const lookShare = drifted ? Math.min(share, changedShare(this.observed, current, undefined, undefined, undefined, this.drift)) : share;
+    // While a flow source measured every camera move since the observed frame, the comparison also
+    // tolerates edges off by a sub-pixel amount (alignedChangedShare). Otherwise the plain ±3 px test
+    // stays, centred on the drift when there is one.
+    const drifted = Math.abs(this.drift.dx) >= 0.5 || Math.abs(this.drift.dy) >= 0.5;
+    const trusted = cue?.shiftTrusted !== undefined && this.taint === this.taintObserved;
+    const compensated = trusted
+      ? alignedChangedShare(this.observed, current, this.drift)
+      : drifted
+        ? changedShare(this.observed, current, undefined, undefined, undefined, this.drift)
+        : share;
+    const lookShare = Math.min(share, compensated);
+    this.diag = { observed: this.observed, current, share, lookShare, drift: { ...this.drift } };
     if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) return;
     const decision = nextLook(
       {
@@ -187,6 +205,7 @@ export class Heartbeat {
     // The thumbnail of the frame being sent: what the answer (and its boxes) will be about.
     const snapshot = this.deps.sample() ?? this.previous;
     const driftAtSnapshot = this.drift;
+    const taintAtSnapshot = this.taint;
     try {
       const shot = await this.deps.capture(moving);
       if (!current()) return;
@@ -209,6 +228,7 @@ export class Heartbeat {
       this.repeats = nothingNew ? this.repeats + 1 : 0;
       this.observed = snapshot;
       this.drift = { dx: this.drift.dx - driftAtSnapshot.dx, dy: this.drift.dy - driftAtSnapshot.dy };
+      this.taintObserved = taintAtSnapshot;
       this.memory = result.memory;
       this.phase = result.phase;
       this.sceneMatches = null; // the next sample reports whether the picture still matches

@@ -15,6 +15,7 @@ export interface ReplayLook {
   moving: boolean;
   /** Flow source: local movement since the previous look (motion.ts MotionSummary), for logs. */
   motion?: unknown;
+  diag?: unknown;
 }
 
 export interface ReplayScore {

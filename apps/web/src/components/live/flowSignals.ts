@@ -29,6 +29,8 @@ export interface FlowSettings {
   /** Detect new points when fewer than this are tracked, and at least every refreshMs. */
   minPoints: number;
   refreshMs: number;
+  /** Share of tracks that must agree with the camera model for its drift to be trusted. */
+  trustInliers: number;
 }
 
 export const DEFAULT_FLOW_SETTINGS: FlowSettings = {
@@ -40,6 +42,7 @@ export const DEFAULT_FLOW_SETTINGS: FlowSettings = {
   stillMs: 600,
   minPoints: 20,
   refreshMs: 1000,
+  trustInliers: 0.6,
 };
 
 const num = (value: string | undefined, fallback: number) => {
@@ -74,6 +77,8 @@ export class FlowTracker {
   private detectedAt = -Infinity;
   private movedAt = -Infinity;
   private shift = { dx: 0, dy: 0 };
+  /** The camera moved in a frame without a reliable model since the last cue. */
+  private shiftUntrusted = false;
   /** Too few trackable points (blank view): no cue, the pixel rules decide. */
   private blind = true;
   /** Fewer points than minPoints were tracked: pixel motion must also count (withPixels). */
@@ -99,6 +104,9 @@ export class FlowTracker {
     const moved = this.blind ? false : sample.camera >= s.camera || sample.lost >= s.lost || (sample.local >= s.localShare && sample.speed >= s.speed);
     if (moved) this.movedAt = at;
     const shift = centreShift(model, frame.w, frame.h);
+    // A move is measured well only with a model most tracks agree on and few tracks lost.
+    const reliable = !!model && model.total > 0 && model.inliers / model.total >= s.trustInliers && sample.lost < s.lost;
+    if (this.blind || (!reliable && (moved || Math.hypot(shift.dx, shift.dy) > 0.5))) this.shiftUntrusted = true;
     this.shift = { dx: this.shift.dx + shift.dx, dy: this.shift.dy + shift.dy };
     this.summary.add(sample, at);
     this.points = tracks.filter((t) => t.ok).map((t) => t.to);
@@ -110,8 +118,10 @@ export class FlowTracker {
     if (this.blind) return undefined;
     const k = THUMB_W / FLOW_W;
     const shift = { dx: this.shift.dx * k, dy: this.shift.dy * k };
+    const shiftTrusted = !this.shiftUntrusted;
     this.shift = { dx: 0, dy: 0 };
-    return { moving: now - this.movedAt < this.settings.stillMs, covering: false, shift, withPixels: this.weak };
+    this.shiftUntrusted = false;
+    return { moving: now - this.movedAt < this.settings.stillMs, covering: false, shift, shiftTrusted, withPixels: this.weak };
   }
 
   private detect(frame: Gray, at: number): void {
