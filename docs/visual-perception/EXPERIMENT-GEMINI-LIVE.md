@@ -161,3 +161,33 @@ false-"looks done" advantage on physical objects and steps longer than 2 minutes
   dropped session is reopened before the frame is sent. Shadow now asks Live at the same moment as
   `/observe`, and client-side failures are logged as `[live-event]`.
 - Not yet re-run with a real camera. Camera movement and occlusion are still unverified.
+
+## Context trimming: 13-minute side-by-side test (2026-12-09)
+
+Real-camera run on the combined branch: Live answers slowed from 1.7 s to 6 s in 7 minutes as the
+session grew to 69K tokens; then every report passed the 6 s limit.
+
+Test: clip 2 (finger) looped 8 times (~13 min), gated looks + 1 fps stream, two Live sessions at
+**the same time** (same Google service conditions). `eval-live.mjs --loops 8`, scored per loop.
+
+| Per 2 min | Default (API's own trimming) | Trim at 20K tokens to 10K + step text with each report |
+|---|---|---|
+| Latency | 2.3 → 2.6 → 3.3 → 3.9 → 4.5 → 5.2 → 5.5 s | 1.5–1.7 s throughout |
+| Session tokens | 17K → 71K | ~20K flat |
+| Reports lost (still pending at next look) | 82 of 176 | 3 of 176 |
+| Criterion accuracy (correct / judged), loop 1 | 80/90 | 80/90 |
+| Criterion accuracy, loops 2–8 | 75 → 19 of 80–90 (fewer reports) | 79–84 of 85–90, steady |
+| Actions named (8 loops × 5) | 22/40 | 29/40 |
+| False "all criteria met" | 0 | 5 reports, 4 of them at the loop restart (the clip jumps from five fingers to a fist in one frame) |
+
+- **Cause:** session growth, not Google availability: both sessions ran at once; only the untrimmed
+  one slowed.
+- **Trimming did not hurt visual reasoning** in this test: accuracy matched in the first loop and
+  stayed level after.
+- Trimming drops the oldest turns, including the step text sent at the start, so the step text now
+  goes with every "Report now." (a few hundred tokens).
+- **Adopted:** `LIVE_COMPRESSION_TRIGGER_TOKENS` (API, default 20000; 0 = API default), locked
+  into the ephemeral token.
+- Fallback checked with a real Live session: 3 too-slow looks answered by `/observe`, then
+  `/observe` alone for the pause, then Live answered again.
+- Not covered: real objects, a real camera after this change.

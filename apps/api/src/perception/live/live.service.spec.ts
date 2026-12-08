@@ -53,6 +53,18 @@ const input = (over: Partial<LiveReportInput> = {}): LiveReportInput => ({
   ...over,
 });
 
+describe('LiveService.session', () => {
+  it('locks context trimming into the token (default 20K tokens, down to half)', async () => {
+    const service = make();
+    const create = vi.fn(async (_: unknown) => ({ name: 'tok' }));
+    (service as unknown as { client: unknown }).client = { authTokens: { create } };
+    (service as unknown as { config: { get: (k: string) => string | undefined } }).config = { get: (k) => (k === 'GEMINI_API_KEY' ? 'k' : undefined) };
+    await service.session('a', user);
+    const cfg = (create.mock.calls[0]![0] as { config: { liveConnectConstraints: { config: { contextWindowCompression: unknown } } } }).config.liveConnectConstraints.config;
+    expect(cfg.contextWindowCompression).toEqual({ triggerTokens: '20000', slidingWindow: { targetTokens: '10000' } });
+  });
+});
+
 describe('LiveService.context', () => {
   it('answers 409, not a crash, when the attempt has no current step', async () => {
     await expect(make(STEP_ID, false, { ...context, step: null }).context('a', user)).rejects.toBeInstanceOf(ConflictException);

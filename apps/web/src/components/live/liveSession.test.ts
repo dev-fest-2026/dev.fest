@@ -84,6 +84,16 @@ describe('LiveSessionClient', () => {
     expect(s.sent.at(-1)).toMatchObject({ toolResponse: { functionResponses: [{ id: '9' }] } });
   });
 
+  it('repeats the step text with every report, so context trimming never loses it', async () => {
+    const { client, openLast } = setup();
+    const ctx = client.setContext('STEP 1');
+    const s = await openLast();
+    await ctx;
+    void client.report(5000).catch(() => undefined);
+    await flush();
+    expect(s.sent.at(-1)).toEqual({ realtimeInput: { text: "Report now.\nSTEP 1" } });
+  });
+
   it('allows one pending report and times out', async () => {
     const { client, openLast } = setup();
     const started = client.start();

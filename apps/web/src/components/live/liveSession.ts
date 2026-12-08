@@ -6,7 +6,8 @@ import type { LiveSession } from '@guidelens/shared';
  * the model's audio is never played. Plain TypeScript with an injected socket, so it is tested
  * without a network (liveSession.test.ts).
  *
- * - report(): sends "Report now." and resolves with the next report_observation call; one at a time.
+ * - report(): sends "Report now." with the step text again (context trimming may have dropped the
+ *   first copy), and resolves with the next report_observation call; one at a time.
  * - Calls the model makes on its own (proactive) are answered and ignored.
  * - A dropped connection or goAway reconnects with the resumption handle (same token: resuming is
  *   not a token use); with no handle a fresh token is fetched. Context is sent again either way.
@@ -193,7 +194,7 @@ export class LiveSessionClient {
         reject(new Error('Live report timed out'));
       }, timeoutMs);
       this.pending = { at: this.deps.now(), resolve, reject, timer };
-      this.sendText('Report now.');
+      this.sendText(this.context ? `Report now.\n${this.context}` : 'Report now.');
     });
   }
 

@@ -5,6 +5,12 @@
 //   node --experimental-strip-types --no-warnings scripts/live-eval/eval-live.mjs \
 //     --frames <dir> --arm dense|sparse|gated|gated-stream|fresh [--every 3] [--looks looks.json]
 //     [--model gemini-3.8-live] [--out reports.jsonl] [--run 1]
+//     [--loops 7] [--compress 20000] [--remind]
+//
+// --loops N      play the clip N times in one session (long-session test); each report keeps its
+//                clip time, and its run becomes "<run>.L<loop>" so score.py scores every loop
+// --compress T   contextWindowCompression.triggerTokens = T (target T/2); default: the API default
+// --remind       send the step text with every "Report now." (compression may drop the first one)
 //
 // dense         1 fps stream, "Report now." every --every s
 // sparse        one frame + report every --every s, same session
@@ -19,7 +25,7 @@ import { LIVE_SYSTEM_INSTRUCTION, observeContextText } from '../../src/perceptio
 import { STEP as FINGER_STEP } from './step.mjs';
 
 const args = Object.fromEntries(
-  process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]]] : a), []),
+  process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]?.startsWith('--') ? '' : all[i + 1]]] : a), []),
 );
 // --step <file.json>: the step for a recorded real-object clip (same shape as step.mjs); default the finger test.
 // A file may also hold {"steps": [{"from": seconds, "step": {...}}, ...]} for a multi-step clip.
@@ -35,7 +41,10 @@ const RUN = args.run ?? '1';
 const SETTLE = Number(args.settle ?? 0);
 // Reopen the session every ROTATE s, carrying the last report's state over as text (0 = never).
 const ROTATE = Number(args.rotate ?? 0);
-const ARM_NAME = [ARM, SETTLE && `settle${SETTLE}`, ROTATE && `rotate${ROTATE}`, args.scope && `scope-${SCOPE}`].filter(Boolean).join('+');
+const LOOPS = Number(args.loops ?? 1);
+const COMPRESS = Number(args.compress ?? 0);
+const REMIND = 'remind' in args;
+const ARM_NAME = [ARM, COMPRESS && `compress${COMPRESS}`, REMIND && 'remind', SETTLE && `settle${SETTLE}`, ROTATE && `rotate${ROTATE}`, args.scope && `scope-${SCOPE}`].filter(Boolean).join('+');
 const key = (process.env.GEMINI_API_KEY ?? '').trim();
 if (!args.frames || !key) throw new Error('need --frames and GEMINI_API_KEY');
 
@@ -63,6 +72,9 @@ if (ARM === 'dense') {
 }
 for (const st of STEPS.slice(1)) events.push([st.from, 'step', st]);
 events.sort((a, b) => a[0] - b[0]);
+// Loops: the same schedule again, shifted by the clip length (+1 s); [t, kind, f, trigger, loop, clipT].
+const period = end + 1;
+events = Array.from({ length: LOOPS }, (_, k) => events.map(([t, kind, f, trig]) => [t + k * period, kind, f, trig, k, t])).flat();
 
 const URL_ = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${key}`;
 const out = [];
@@ -78,7 +90,9 @@ function open(carry = null) {
         generationConfig: { responseModalities: ['AUDIO'], temperature: 0 },
         systemInstruction: { parts: [{ text: LIVE_SYSTEM_INSTRUCTION }] },
         tools: [{ functionDeclarations: [TOOL] }],
-        contextWindowCompression: { slidingWindow: {} },
+        contextWindowCompression: COMPRESS
+          ? { triggerTokens: String(COMPRESS), slidingWindow: { targetTokens: String(Math.round(COMPRESS / 2)) } }
+          : { slidingWindow: {} },
       } }));
     ws.onerror = () => reject(new Error('ws error'));
     ws.onmessage = async (m) => {
@@ -94,7 +108,7 @@ ${carry}` : CONTEXT } }));
         if (!s.pending) { s.unprompted++; continue; }
         const p = s.pending;
         s.pending = null;
-        out.push({ arm: ARM_NAME, run: RUN, stepId: [...STEPS].reverse().find((x) => x.from <= p.t).step.id, clipT: p.t, trigger: p.trigger ?? null, latencyMs: Date.now() - p.at, framesSent: s.frames, tokens: s.tokens, args: fc.args });
+        out.push({ arm: ARM_NAME, run: p.run, wallT: p.wallT, stepId: [...STEPS].reverse().find((x) => x.from <= p.t).step.id, clipT: p.t, trigger: p.trigger ?? null, latencyMs: Date.now() - p.at, framesSent: s.frames, tokens: s.tokens, args: fc.args });
         s.frames = 0;
       }
     };
@@ -104,10 +118,13 @@ ${carry}` : CONTEXT } }));
 const send = (s, obj) => s.ws.readyState === 1 && s.ws.send(JSON.stringify(obj));
 const frame = (s, f) => { send(s, { realtimeInput: { video: { data: b64(f), mimeType: 'image/jpeg' } } }); s.frames++; };
 let missed = 0;
+let loopRun = RUN;
+let wallNow = 0;
 const prompt = (s, t, trigger) => {
-  if (s.pending) { missed++; out.push({ arm: ARM_NAME, run: RUN, clipT: s.pending.t, missed: true }); }
-  s.pending = { t, at: Date.now(), trigger };
-  send(s, { realtimeInput: { text: 'Report now.' } });
+  if (s.pending) { missed++; out.push({ arm: ARM_NAME, run: s.pending.run, wallT: s.pending.wallT, clipT: s.pending.t, missed: true }); }
+  s.pending = { t, at: Date.now(), trigger, run: loopRun, wallT: wallNow };
+  send(s, { realtimeInput: { text: REMIND ? `Report now.
+${CONTEXT}` : 'Report now.' } });
 };
 
 let session = ARM === 'fresh' ? null : await open();
@@ -121,10 +138,12 @@ const carryOver = () => {
   const crit = Object.fromEntries((last.args.criteria ?? []).map((c) => [c.criterionId, c.status]));
   return `PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do not copy it): ${JSON.stringify({ state: last.args.observedState, criteria: crit })}`;
 };
-for (const [t, kind, f, trigger] of events) {
-  const wait = startedAt + t * 1000 - Date.now();
+for (const [tw, kind, f, trigger, loop, t] of events) {
+  loopRun = LOOPS > 1 ? `${RUN}.L${loop}` : RUN;
+  wallNow = tw;
+  const wait = startedAt + tw * 1000 - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  if (ROTATE && session && t - openedAt >= ROTATE && !session.pending) {
+  if (ROTATE && session && tw - openedAt >= ROTATE && !session.pending) {
     session.ws.close();
     session = await open(carryOver());
     openedAt = t;

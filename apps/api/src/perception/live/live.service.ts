@@ -10,6 +10,12 @@ import { LIVE_SYSTEM_INSTRUCTION, observeContextText } from '../prompts.js';
 import { acceptReport, guardCriteria, liveToolDeclaration } from './live-report.js';
 
 export const DEFAULT_LIVE_MODEL = 'gemini-3.8-live';
+/**
+ * Trim the session's context at this many tokens (down to half). Without it the context grew to
+ * ~70K tokens in 13 min and each report slowed from 2.3 s to 5.5 s; with 20K it stayed at 1.5 s
+ * with the same accuracy (docs/visual-perception/EXPERIMENT-GEMINI-LIVE.md). 0 = the API default.
+ */
+export const DEFAULT_LIVE_COMPRESSION_TOKENS = 20_000;
 const LIVE_WS =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
 
@@ -28,6 +34,13 @@ export class LiveService {
     private readonly config: ConfigService,
     private readonly verification: VerificationService,
   ) {}
+
+  private compression() {
+    const raw = this.config.get<string>('LIVE_COMPRESSION_TRIGGER_TOKENS');
+    const tokens = raw === undefined || raw.trim() === '' ? DEFAULT_LIVE_COMPRESSION_TOKENS : Number(raw);
+    if (!Number.isFinite(tokens) || tokens <= 0) return { slidingWindow: {} };
+    return { triggerTokens: String(tokens), slidingWindow: { targetTokens: String(Math.round(tokens / 2)) } };
+  }
 
   private model() {
     return this.config.get<string>('GEMINI_LIVE_MODEL')?.trim() || DEFAULT_LIVE_MODEL;
@@ -60,7 +73,7 @@ export class LiveService {
             temperature: 0,
             systemInstruction: LIVE_SYSTEM_INSTRUCTION,
             tools: [{ functionDeclarations: [liveToolDeclaration()] }],
-            contextWindowCompression: { slidingWindow: {} },
+            contextWindowCompression: this.compression(),
             sessionResumption: {},
           },
         },
