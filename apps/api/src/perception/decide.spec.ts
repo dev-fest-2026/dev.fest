@@ -251,7 +251,8 @@ describe('decide (observation phases)', () => {
   });
 
   it('treats "none" or "nothing changed" as no action, not as an action to show', () => {
-    for (const said of ['none', 'None.', 'nothing changed', 'No change', 'no visible change']) {
+    // Seen from gemini-3.5-flash-lite in the clip evals (PERCEPTION-EVALUATION.md).
+    for (const said of ['none', 'None.', 'null', 'nothing changed', 'Nothing changed.', 'Nothing changed since the previous observation.', 'No change', 'no visible change']) {
       const [, second] = run([frame(), frame({ change: said })]);
       expect(second!.change).toBeNull();
     }

@@ -23,7 +23,8 @@ export interface Decision {
 type Box = [number, number, number, number];
 const norm = (text: string) => text.trim().toLowerCase();
 /** "none", "no change", "nothing changed"…: the model saying there was no action, not naming one. */
-const NO_CHANGE = /^(none|n\/a|no(thing)?( visible)?( change[sd]?)?|nothing( has)? changed|no action|unchanged)\.?$/i;
+const NO_CHANGE =
+  /^(?:none|null|n\/a|unchanged|no action|(?:nothing(?: has)?(?: visibly)? changed|no(?: visible)? changes?)(?: since [^.]*)?)\.?$/i;
 
 function validBox(box: number[] | null): Box | null {
   if (!box || box.length !== 4 || !box.every(Number.isFinite)) return null;
