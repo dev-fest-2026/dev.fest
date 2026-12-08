@@ -90,11 +90,25 @@ it('replays the clip', async () => {
     const next = looks.find((l) => l.at >= m.end);
     return next ? +(next.at - m.end).toFixed(1) : null;
   });
+  // A look is useful when an action ended since the previous look; wasted when no action ended and
+  // it was not taken during one (camera-only or noise). An action is covered when a look follows its
+  // end before the next action starts.
+  const endedBefore = (i: number) =>
+    marks.filter((m) => m.end > (i ? looks[i - 1]!.at : -1) && m.end <= looks[i]!.at).length;
+  const useful = looks.filter((_, i) => endedBefore(i) > 0).length;
+  const wasted = looks.filter((l, i) => endedBefore(i) === 0 && !inAction(l.at)).length;
+  const covered = marks.filter((m, k) => {
+    const next = looks.find((l) => l.at >= m.end);
+    return next && (k + 1 >= marks.length || next.at < marks[k + 1]!.start + 0.01 || next.at <= marks[k + 1]!.end);
+  }).length;
   const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1] : null);
   const summary = {
     looks: looks.length,
     medianGapS: median(gaps),
     gapsS: gaps,
+    useful,
+    wasted,
+    actionsCovered: `${covered}/${marks.length}`,
     midActionLooks: looks.filter((l) => inAction(l.at)).length,
     actionEndToLookS: delays,
     medianActionEndToLookS: median(delays.filter((d): d is number => d !== null)),

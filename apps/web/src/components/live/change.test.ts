@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedShare, localMotion, motion, THUMB_H, THUMB_W } from './change';
+import { changedShare, localMotion, motion, THUMB_H, THUMB_W, tolerantChangedShare } from './change';
 import { DEFAULT_LOOK_SETTINGS } from './schedule';
 
 // Synthetic scene: a dark object on a light background with thin parts on top (fingers, screws, a
@@ -33,6 +33,17 @@ describe('changedShare (is a new state worth a look?)', () => {
     expect(changed(scene([0, 1, 2]), scene([0, 2]))).toBe(true);
     expect(changed(scene([0, 1]), scene([0, 2]))).toBe(true);
     expect(changed(scene([0, 1]), scene([0, 1, 2], { dx: 2, dy: 1, noise: 8, seed: 9 }))).toBe(true);
+  });
+
+  it('the tolerant test still sees one small part added, removed or swapped', () => {
+    const tol = (a: Float32Array, b: Float32Array) => tolerantChangedShare(a, b) > DEFAULT_LOOK_SETTINGS.changeShare;
+    expect(tol(scene([0]), scene([0, 1]))).toBe(true); // a part added
+    expect(tol(scene([0, 1, 2]), scene([0, 2]))).toBe(true); // removed
+    expect(tol(scene([0, 1]), scene([0, 2]))).toBe(true); // swapped
+    expect(tol(scene([0, 1]), scene([0, 1, 2], { dx: 2, dy: 1, noise: 8, seed: 9 }))).toBe(true); // with drift and noise
+    expect(tol(scene([0, 1]), scene([0, 1], { dx: -3, dy: 2, noise: 8, seed: 3 }))).toBe(false);
+    expect(tol(scene([0, 1]), scene([0, 1], { light: 20, noise: 6, seed: 5 }))).toBe(false);
+    // The edge residue it removes is measured on real frames (PERCEPTION-EVALUATION.md, I2).
   });
 
   it('motion is high while the scene moves, low when only noise differs', () => {

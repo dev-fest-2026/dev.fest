@@ -1,5 +1,5 @@
 import type { ObservationPhase, ObservationResult, ObserveTrigger, PreviousFrame, StepMemory } from '@guidelens/shared';
-import { changedShare, localMotion, motion, type Thumb } from './change';
+import { changedShare, localMotion, motion, tolerantChangedShare, type Thumb } from './change';
 import { EvidenceBuffer } from './evidence';
 import { nextLook, type LookSettings } from './schedule';
 
@@ -160,7 +160,9 @@ export class Heartbeat {
     this.wasMoving = moving;
     this.previous = current;
     this.observed ??= current; // baseline when the camera opens: no call for the first picture
-    const share = changedShare(this.observed, current);
+    // Plain test first (cheap); only a picture that looks changed gets the sub-pixel-tolerant test.
+    const plain = changedShare(this.observed, current);
+    const share = plain > this.settings.changeShare ? tolerantChangedShare(this.observed, current) : plain;
     this.reportScene(!moving && share <= this.settings.changeShare);
 
     if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) {

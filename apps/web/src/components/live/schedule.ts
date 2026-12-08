@@ -43,7 +43,8 @@ export interface LookSettings {
 }
 
 export const DEFAULT_LOOK_SETTINGS: LookSettings = {
-  changeShare: 0.005,
+  // Measured with the 3×3-tolerant test (change.ts): still pairs on clip 2 had 0–0.5%, actions 0.27–6%.
+  changeShare: 0.0025,
   motionLevel: 8,
   // Hand tremor on a still pose reaches ~2.5% (p99 2.2%, clips 1–2); a finger moving is 4–15%.
   motionShare: 0.03,

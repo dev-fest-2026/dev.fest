@@ -34,6 +34,38 @@ export function localMotion(a: Thumb, b: Thumb): number {
   return changedShare(a, b, THUMB_W, THUMB_H, 1);
 }
 
+/**
+ * Like changedShare, but a pixel counts only if no pixel in its 3×3 neighbourhood of the other frame
+ * matches it (checked both ways, so a part added or removed counts). Removes the sub-pixel edge
+ * residual a hand-held camera leaves after the best whole-pixel shift.
+ */
+export function tolerantChangedShare(a: Thumb, b: Thumb, w = THUMB_W, h = THUMB_H, maxShift = MAX_SHIFT): number {
+  const offset = mean(b) - mean(a);
+  const m = maxShift + 1;
+  const area = (w - 2 * m) * (h - 2 * m);
+  const unmatched = (to: Thumb, x: number, y: number, v: number) => {
+    for (let ny = -1; ny <= 1; ny++)
+      for (let nx = -1; nx <= 1; nx++) if (Math.abs(to[(y + ny) * w + x + nx]! - v) <= STRONG_PIXEL) return false;
+    return true;
+  };
+  let best = Infinity;
+  for (let dy = -maxShift; dy <= maxShift; dy++) {
+    for (let dx = -maxShift; dx <= maxShift; dx++) {
+      let changed = 0;
+      for (let y = m; y < h - m && changed < best; y++) {
+        for (let x = m; x < w - m; x++) {
+          const va = a[y * w + x]!;
+          const vb = b[(y + dy) * w + x + dx]!;
+          if (Math.abs(vb - va - offset) <= STRONG_PIXEL) continue; // fast path: same pixel matches
+          if (unmatched(b, x + dx, y + dy, va + offset) || unmatched(a, x, y, vb - offset)) changed++;
+        }
+      }
+      best = Math.min(best, changed);
+    }
+  }
+  return best / area;
+}
+
 const mean = (t: Thumb) => t.reduce((s, v) => s + v, 0) / t.length;
 
 /** Share of pixels that changed strongly between two still frames, after the best small shift. */

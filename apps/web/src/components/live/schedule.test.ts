@@ -60,7 +60,7 @@ describe('nextLook (when the heartbeat asks Gemini)', () => {
   });
 
   it('a subtle or gradual change is never ignored for longer than the cap', () => {
-    expect(trigger({ lastLookAt: T - 120_000, repeats: 50, changedShare: 0.004 })).toBe('PERIODIC');
+    expect(trigger({ lastLookAt: T - 120_000, repeats: 50, changedShare: 0.002 })).toBe('PERIODIC');
   });
 
   it('"looks done" waits for the person to check, unless something changes', () => {
