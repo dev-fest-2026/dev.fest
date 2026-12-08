@@ -328,7 +328,7 @@ export function ReplayHarness({ clip, delegate }: { clip: string | null; delegat
       />
       <TextField label="Mocked answer time (ms)" value={latency} onChange={(e) => setLatency(e.target.value)} sx={{ width: 220 }} />
       <Button variant="contained" disabled={!src || !!busy} onClick={() => void run()} sx={{ alignSelf: 'start' }}>
-        {busy ? `Running: ${busy}…` : 'Run both'}
+        {busy ? `Running: ${busy}…` : 'Run all three'}
       </Button>
       {error && <Alert severity="error">{error}</Alert>}
       {runs.length > 0 && (
