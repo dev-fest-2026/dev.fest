@@ -125,7 +125,7 @@ for (const [arm, withMotion] of [['A_frame_only', false], ['B_with_motion', true
     memory = d.result.memory;
     rows.push({
       ...truths[i],
-      change: a.data.change ?? null,
+      change: a.data.change && a.data.change.trim().toLowerCase() !== 'null' ? a.data.change : null, // the model sometimes writes "null"
       candidate: d.candidate,
       phase: d.result.phase,
       mistake: a.data.mistake ? `${a.data.mistake.kind}/${a.data.mistake.certainty}` : null,

@@ -304,3 +304,25 @@ So the false changes are edges off by a sub-pixel amount, plus slight parallax. 
 - **Not run.** On 2026-12-08 all 20 calls were refused with 402 (AI Studio prepaid credits depleted). Clip 2's export is saved locally.
 - **Already seen in the evidence.** The moving region usually falls on the hand. Active time is almost always 0–0.2 s, because one finger stays under the 10%-of-points activity share. The evidence may be too thin to help until that is revisited.
 - Flow stays unmerged.
+
+### A/B result, clip 2 (2026-12-08, gemini-3.5-flash-lite, step-2 context, 20 calls)
+
+| | A: frame only | B: frame + motion evidence |
+|---|---|---|
+| Answered | 10/10 | 9/10 (1 unavailable) |
+| Actions named (change reported after a marked action) | 2/6 | 2/6 |
+| False changes (no action since the last look) | 1/4 | 1/3 |
+| MISTAKE candidates | 5 | 4 |
+| MISTAKE candidates during an action | 2 | 1 |
+
+**Reading.** There is no meaningful difference. The sample is small (10 looks, one missing answer), so a difference of 1 is noise.
+
+- Both arms name the same index-finger raise. B adds "upward", matching flow's direction.
+- Each arm names one action the other misses.
+- The motion evidence is weak, as expected. Active time is 0–0.2 s at every look, because a single finger stays under flow's activity share. The moving box is often large or off the finger.
+- Both arms miss most actions (2/6). The bigger problem is the frame-only observation itself, not the missing motion context.
+
+**Recommendation:** do not merge flow. Before any rerun:
+
+- make the evidence meaningful: a per-region active time that counts small local motion, not the 10% share
+- run more looks (several clips, at least 30 per arm)
