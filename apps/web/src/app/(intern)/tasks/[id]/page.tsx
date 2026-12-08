@@ -122,6 +122,7 @@ function TaskRun() {
 function Steps({ attempt, setup }: { attempt: Attempt; setup: string | null }) {
   const submit = useSubmitStep(attempt.id);
   const verify = useVerifyStep(attempt.id);
+  const restart = useStartAttempt();
   const [result, setResult] = useState<VerificationResult | null>(null);
   const steps = attempt.steps;
   const firstOpen = Math.max(0, steps.findIndex((s) => s.id === attempt.currentStepId));
@@ -193,11 +194,19 @@ function Steps({ attempt, setup }: { attempt: Attempt; setup: string | null }) {
         </Box>
 
         {done && (
-          <Alert severity="success">
+          <Alert
+            severity="success"
+            action={
+              <Button color="inherit" size="small" disabled={restart.isPending} onClick={() => restart.mutate(attempt.taskId)}>
+                Start again
+              </Button>
+            }
+          >
             <AlertTitle>Task complete</AlertTitle>
             Every step is approved.
           </Alert>
         )}
+        {restart.error && <Alert severity="error">{restart.error.message}</Alert>}
         {result && <ResultAlert result={result} />}
         {verify.error && <Alert severity="error">{verify.error.message}</Alert>}
         {submit.error && <Alert severity="error">{submit.error.message}</Alert>}

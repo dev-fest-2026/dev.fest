@@ -47,6 +47,12 @@ export const liveReportInputSchema = z.object({
   framesSent: z.number().int().min(0).default(0),
   /** Session token count at this report, when the server sent usage. */
   totalTokens: z.number().int().min(0).nullable().default(null),
+  /** When the frame was taken (the report may be posted much later in shadow mode). */
+  capturedAt: z.iso.datetime().optional(),
   shadowOf: shadowOfSchema.nullable().default(null),
 });
 export type LiveReportInput = z.infer<typeof liveReportInputSchema>;
+
+/** A client-side observer event (disconnect, timeout, rejected report), for the API log. */
+export const liveEventSchema = z.object({ event: z.string().min(1).max(60), detail: z.string().max(500) });
+export type LiveEvent = z.infer<typeof liveEventSchema>;

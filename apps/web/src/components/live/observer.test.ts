@@ -26,6 +26,7 @@ function make(mode: LiveSettings['mode'], over: Partial<LiveSettings> = {}) {
     reportApi: vi.fn(async () => result('MISTAKE', 'live')),
     contextApi: vi.fn(async () => ({ stepId: STEP, text: 'STEP …' })),
     session: {
+      start: vi.fn(async () => {}),
       restart: vi.fn(),
       setContext: vi.fn(async () => {}),
       sendFrame: vi.fn(() => true),
@@ -56,6 +57,14 @@ describe('observer modes', () => {
     expect(deps.observeApi).not.toHaveBeenCalled();
   });
 
+  it('reopens a dropped session and sends the frame before asking for a report', async () => {
+    const { observe, deps } = make('live', { settleMs: 0 });
+    deps.session.sendFrame.mockReturnValueOnce(false);
+    await observe(request);
+    expect(deps.session.start).toHaveBeenCalled();
+    expect(deps.session.sendFrame).toHaveBeenCalledTimes(2);
+  });
+
   it('shadow mode: guidance comes from /observe only; Live is posted with the pair', async () => {
     const { observe, deps } = make('shadow');
     const r = await observe(request);
@@ -64,6 +73,18 @@ describe('observer modes', () => {
     expect(deps.reportApi).toHaveBeenCalledWith(
       expect.objectContaining({ mode: 'shadow', shadowOf: expect.objectContaining({ phase: 'IN_PROGRESS' }) }),
     );
+  });
+
+  it('shadow mode asks Live while /observe is still running, and posts even if it fails', async () => {
+    const { observe, deps } = make('shadow');
+    let fail!: (e: Error) => void;
+    deps.observeApi.mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+    const look = observe(request);
+    await vi.waitFor(() => expect(deps.session.report).toHaveBeenCalled());
+    expect(deps.reportApi).not.toHaveBeenCalled();
+    fail(new Error('observe down'));
+    await expect(look).rejects.toThrow('observe down');
+    await vi.waitFor(() => expect(deps.reportApi).toHaveBeenCalledWith(expect.objectContaining({ shadowOf: null })));
   });
 
   it('a Live failure in shadow mode never fails the look', async () => {

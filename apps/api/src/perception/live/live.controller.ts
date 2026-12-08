@@ -1,7 +1,9 @@
 import '../../auth/auth.types.js';
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import {
+  liveEventSchema,
   liveReportInputSchema,
+  type LiveEvent,
   type LiveContext,
   type LiveReportInput,
   type LiveSession,
@@ -30,6 +32,18 @@ export class LiveController {
   @Get(':id/live/context')
   context(@Param('id', new ParseUUIDPipe()) id: string, @CurrentUser() user: PublicUser): Promise<LiveContext> {
     return this.live.context(id, user);
+  }
+
+  /** Observer events from the browser, only written to the log. */
+  @Roles('intern')
+  @Post(':id/live/event')
+  @HttpCode(204)
+  event(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body({ schema: liveEventSchema }) body: LiveEvent,
+    @CurrentUser() user: PublicUser,
+  ): Promise<void> {
+    return this.live.event(id, body, user);
   }
 
   /** A Live report → validated, guarded, decide() → the same ObservationResult as /observe. */

@@ -149,3 +149,15 @@ false-"looks done" advantage on physical objects and steps longer than 2 minutes
 2. If the session is sticky: open a new Live session per step (a small change in `observer.ts`).
 3. Switch the default `NEXT_PUBLIC_OBSERVER` to `live`, keeping the automatic fallback to `/observe`.
 4. Before multi-user demos, decide on per-user keys or quota.
+
+## Real-camera shadow run and reconnect check (2026-12-08)
+
+- Real camera, one step for over 4 minutes: Live's finger states kept changing after 70 s. Same state
+  as `/observe` in 15 of 18 looks. Not checked against a recording.
+- Live then went silent about 9 minutes in. Cause found by a 12.5-minute session on recorded frames:
+  the connection closes at about 10 minutes (1011), and resuming with the same ephemeral token is
+  refused (`new_session_expire_time deadline exceeded`). The client retried that resume forever.
+- Fixed: a refused resume now takes a new token (one look lost, back within about 30 s), and a
+  dropped session is reopened before the frame is sent. Shadow now asks Live at the same moment as
+  `/observe`, and client-side failures are logged as `[live-event]`.
+- Not yet re-run with a real camera. Camera movement and occlusion are still unverified.

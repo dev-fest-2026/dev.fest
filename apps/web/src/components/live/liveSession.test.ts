@@ -131,6 +131,23 @@ describe('LiveSessionClient', () => {
     expect(sockets).toHaveLength(2);
   });
 
+  it('a refused resume is not retried forever: the next try takes a new token', async () => {
+    const { client, sockets, token, openLast } = setup();
+    const started = client.start();
+    const s1 = await openLast('h1');
+    await started;
+    s1.drop();
+    const refused = client.start();
+    await flush();
+    sockets.at(-1)!.drop();
+    await expect(refused).rejects.toThrow('closed during setup');
+    const again = client.start();
+    const s3 = await openLast();
+    await again;
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(s3.sent[0]).toEqual({ setup: {} });
+  });
+
   it('drops frames while the session is down instead of queueing them', () => {
     const { client } = setup();
     expect(client.sendFrame('AAAA')).toBe(false);

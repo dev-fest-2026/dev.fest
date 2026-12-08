@@ -88,6 +88,7 @@ export interface ObserverDeps {
   reportApi: (input: LiveReportInput) => Promise<ObservationResult>;
   contextApi: () => Promise<LiveContext>;
   session: {
+    start: () => Promise<void>;
     restart: () => void;
     setContext: (text: string) => Promise<void>;
     sendFrame: (frame: string) => boolean;
@@ -113,8 +114,9 @@ export function createObserve(deps: ObserverDeps): Observe {
   /** Shadow Live keeps its own memory chain, so its confirmations work as they would live. */
   let shadowMemory: ObservationResult['memory'] | null = null;
 
-  /** Frame → session → report → API. Null when Live could not answer in time. */
-  async function liveLook(request: ObserveRequest, shadowOf: LiveReportInput['shadowOf'], mode: 'live' | 'shadow') {
+  /** Frame → session → report. Null when Live could not answer in time. */
+  async function askLive(request: ObserveRequest) {
+    const capturedAt = new Date().toISOString();
     const newStep = contextStep !== request.stepId;
     const fresh =
       (newStep && s.sessionScope === 'step' && contextStep !== null) ||
@@ -137,7 +139,11 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
       contextStep = request.stepId;
       openedAt = deps.now();
     }
-    deps.session.sendFrame(request.frame);
+    // A session that dropped takes no frames: reopen first, or Live would report without a picture.
+    if (!deps.session.sendFrame(request.frame)) {
+      await deps.session.start();
+      deps.session.sendFrame(request.frame);
+    }
     if (s.settleMs > 0) {
       await deps.sleep(s.settleMs);
       deps.session.sendFrame(request.frame);
@@ -149,7 +155,18 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
       return null;
     }
     stats.liveReports++;
+    return { ...report, capturedAt };
+  }
+
+  /** Report → API (validation, guard, decide). */
+  function postLive(
+    request: ObserveRequest,
+    report: NonNullable<Awaited<ReturnType<typeof askLive>>>,
+    shadowOf: LiveReportInput['shadowOf'],
+    mode: 'live' | 'shadow',
+  ) {
     return deps.reportApi({
+      capturedAt: report.capturedAt,
       stepId: request.stepId,
       report: report.args,
       memory: request.memory,
@@ -171,31 +188,38 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
 
     if (s.mode === 'shadow') {
       const started = deps.now();
-      const result = await observeApi(request);
-      const shadowOf = {
-        phase: result.phase,
-        change: result.change,
-        observedState: result.observedState.slice(0, 500),
-        criteria: result.memory.lastCriteria,
-        latencyMs: Math.round(deps.now() - started),
-      };
-      // Not awaited and never returned: Live must not steer guidance in shadow mode.
-      const memory = shadowMemory?.stepId === request.stepId ? shadowMemory : null;
-      liveLook({ ...request, memory }, shadowOf, 'shadow').then(
-        (live) => {
-          if (live) shadowMemory = live.memory;
-          deps.log('shadow:pair', { heartbeat: shadowOf, live: live && { phase: live.phase, change: live.change, state: live.observedState } });
-        },
-        (e: Error) => {
-          stats.liveFailures++;
-          deps.log('shadow:liveFailed', e.message);
-        },
+      const heartbeat = observeApi(request);
+      // Live is asked at the same moment as /observe, so both judge the same picture. Its report is
+      // posted once /observe has answered (for the pair), or without a pair if /observe failed.
+      const paired = heartbeat.then(
+        (result) => ({
+          phase: result.phase,
+          change: result.change,
+          observedState: result.observedState.slice(0, 500),
+          criteria: result.memory.lastCriteria,
+          latencyMs: Math.round(deps.now() - started),
+        }),
+        () => null,
       );
-      return result;
+      // Not awaited and never returned: Live must not steer guidance in shadow mode.
+      void (async () => {
+        const report = await askLive(request);
+        const shadowOf = await paired;
+        if (!report) return;
+        const memory = shadowMemory?.stepId === request.stepId ? shadowMemory : null;
+        const live = await postLive({ ...request, memory }, report, shadowOf, 'shadow');
+        shadowMemory = live.memory;
+        deps.log('shadow:pair', { heartbeat: shadowOf, live: { phase: live.phase, change: live.change, state: live.observedState } });
+      })().catch((e: Error) => {
+        stats.liveFailures++;
+        deps.log('shadow:liveFailed', e.message);
+      });
+      return heartbeat;
     }
 
     try {
-      const result = await liveLook(request, null, 'live');
+      const report = await askLive(request);
+      const result = report && (await postLive(request, report, null, 'live'));
       failuresInRow = 0;
       if (result) return result;
       throw new Error('Live answer arrived too late');

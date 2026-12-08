@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI, Modality } from '@google/genai';
-import type { LiveContext, LiveReportInput, LiveSession, ObservationResult, PublicUser } from '@guidelens/shared';
+import type { LiveContext, LiveEvent, LiveReportInput, LiveSession, ObservationResult, PublicUser } from '@guidelens/shared';
 import { AttemptsService } from '../../attempts/attempts.service.js';
 import { VerificationService } from '../../verification/verification.service.js';
 import { toVisionStep } from '../../vision/vision-input.js';
@@ -118,11 +118,18 @@ export class LiveService {
     return result;
   }
 
+  async event(attemptId: string, input: LiveEvent, user: PublicUser): Promise<void> {
+    const attempt = await this.attempts.get(attemptId, user);
+    if (attempt.internId !== user.id) throw new NotFoundException('Attempt not found');
+    this.logger.log(`[live-event] ${JSON.stringify({ t: new Date().toISOString(), ...input })}`);
+  }
+
   /** One JSON line per report, so live and shadow runs can be compared with a script. */
   private log(input: LiveReportInput, fields: Record<string, unknown>) {
     this.logger.log(
       `[live-observe] ${JSON.stringify({
         t: new Date().toISOString(),
+        capturedAt: input.capturedAt,
         mode: input.mode,
         trigger: input.trigger,
         moving: input.moving,

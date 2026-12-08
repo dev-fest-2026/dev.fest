@@ -73,6 +73,12 @@ export class LiveSessionClient {
     if (this.closed) return Promise.reject(new Error('Live session closed'));
     this.ready ??= this.open().catch((e) => {
       this.ready = null;
+      // A refused resume must not be retried forever: the next try takes a new token.
+      if (this.handle) {
+        this.handle = null;
+        this.session = null;
+      }
+      this.deps.log?.('live:openFailed', (e as Error).message);
       throw e;
     });
     return this.ready;
@@ -127,7 +133,7 @@ export class LiveSessionClient {
 
   private lost(ws: SocketLike, e: { code: number; reason: string }) {
     if (ws !== this.ws || this.closed) return;
-    this.deps.log?.('live:closed', e);
+    this.deps.log?.('live:closed', { code: e.code, reason: e.reason });
     this.reconnect(ws);
   }
 

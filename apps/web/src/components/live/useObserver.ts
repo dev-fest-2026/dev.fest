@@ -24,6 +24,10 @@ export function useObserver(attemptId: string, active: boolean, observeHeartbeat
     const log = (event: string, detail?: unknown) => {
       console.info(`[observer:${settings.mode}] ${event}`, detail ?? '');
       setStats(observe.stats && { ...observe.stats });
+      // Also in the API log, so a silent observer can be explained afterwards.
+      if (settings.mode === 'heartbeat' || event === 'live:unprompted' || event === 'shadow:pair') return;
+      const text = detail === undefined ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail);
+      void api(`/attempts/${attemptId}/live/event`, { method: 'POST', json: { event, detail: text.slice(0, 500) } }).catch(() => undefined);
     };
     const session =
       settings.mode === 'heartbeat'
@@ -41,7 +45,7 @@ export function useObserver(attemptId: string, active: boolean, observeHeartbeat
       observeApi: (input) => heartbeatRef.current(input),
       reportApi: (input: LiveReportInput) => api<ObservationResult>(`/attempts/${attemptId}/live/report`, { method: 'POST', json: input }),
       contextApi: () => api<LiveContext>(`/attempts/${attemptId}/live/context`),
-      session: session ?? { restart: () => {}, setContext: async () => {}, sendFrame: () => false, report: () => Promise.reject(new Error('no session')) },
+      session: session ?? { start: async () => {}, restart: () => {}, setContext: async () => {}, sendFrame: () => false, report: () => Promise.reject(new Error('no session')) },
       log,
     });
     setLive({ observe, session });
