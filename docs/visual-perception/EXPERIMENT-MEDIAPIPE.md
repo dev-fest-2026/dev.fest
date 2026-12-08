@@ -297,3 +297,10 @@ So the false changes are edges off by a sub-pixel amount, plus slight parallax. 
 **Reading:** the root cause is confirmed and the fix removes most of the edge noise without hiding the small changes tested. On these clips it saves only 1–2 looks, because the remaining residual sits just above the 0.5% threshold. On clip 2 it moved looks into actions (3 mid-action). Lowering sensitivity further would start hiding small parts, which the tests forbid, so I have not tuned it to the clips.
 
 **Recommendation:** keep it on the branch, flag-only. Do not merge. A real gain needs a different decision rule (for example, tell the model that the camera moved instead of skipping the look), not a looser pixel test.
+
+## Motion evidence for Gemini (A/B): tooling ready, not run
+
+- **Built.** `apps/api/scripts/eval-motion-evidence.mjs` and replay `?export=1`. Arm A gets the frame only. Arm B adds `motionSinceLastLook` from flow's `MotionSummary`. Both arms use the same prompt, model and memory chain, and are scored against the action marks.
+- **Not run.** On 2026-12-08 all 20 calls were refused with 402 (AI Studio prepaid credits depleted). Clip 2's export is saved locally.
+- **Already seen in the evidence.** The moving region usually falls on the hand. Active time is almost always 0–0.2 s, because one finger stays under the 10%-of-points activity share. The evidence may be too thin to help until that is revisited.
+- Flow stays unmerged.
