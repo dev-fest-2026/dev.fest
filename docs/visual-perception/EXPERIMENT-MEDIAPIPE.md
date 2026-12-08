@@ -211,3 +211,29 @@ What a clip set should show (to fill in):
     frames. Faster movement shows up as lost points, which also counts as moving.
 - Measured in Node: tracking 60 points on 160×120 takes about 3.7 ms per frame pair. That excludes
   reading the frame from the video. Browser numbers still need a visible run.
+
+---
+
+# Results: four modes on recorded finger clips (mocked Gemini, 3 s answers)
+
+**Clip 2:** 98.7 s, with 7 marked actions. Hand timings were taken partly with the pane hidden, so treat them as an upper bound.
+
+| Metric | pixel | flow | hands | combined |
+|---|---|---|---|---|
+| Looks | 12 | 12 | 11 | 11 |
+| Useful / wasted | 6 / 6 | 6 / 6 | 7 / 4 | 7 / 4 |
+| Mid-action looks | 1 | 1 | 2 | 2 |
+| Actions covered | 6/7 | 6/7 | 7/7 | 7/7 |
+| Delay from action end to look (mean) | 2.66 s | **2.26 s** | 4.36 s | 4.36 s |
+| Cost | ~0 | ~8 ms/frame (clip 1) | 98 ms mean, 2 s max (GPU); init 1.6 s; first frame 5.8 s | same as hands |
+
+**Clip 1 (30 s, re-marked):** every mode had 3/3 useful looks and 0 mid-action looks. Flow and hands looked about 2.4 s sooner than pixel.
+
+**Reading:**
+
+- Looks are every ~8.4 s in all modes. The 5 s gate plus the 3 s answer limits the look rate, not the signal source, so no mode reaches the −25% looks criterion.
+- Flow beats pixel on delay (−0.4 s here, −2.4 s on clip 1) at the same look count, with no extra mid-action looks, at about 8 ms per frame.
+- Hands cover one more action, but look later and look mid-action once more. Their cost is 6–7× over the 15 ms budget.
+- Combined behaves exactly like hands. While a hand is tracked, the hand cue dominates and flow adds nothing on these clips.
+
+**Recommendation:** do not merge hands or combined. Flow is the only candidate, behind the flag, off by default, after one more clip with only camera movement (the drift case is still unmeasured). Keep all four modes on this branch for benchmarking.
