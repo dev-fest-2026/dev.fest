@@ -44,12 +44,18 @@ describe('changedShare (is a new state worth a look?)', () => {
 
   it('local motion sees one finger moving that the mean difference averages away', () => {
     const level = DEFAULT_LOOK_SETTINGS.motionLevel;
-    const share = DEFAULT_LOOK_SETTINGS.changeShare;
-    // One thin part appears between two samples: a raised finger.
-    expect(motion(scene([0]), scene([0, 1]))).toBeLessThan(level);
-    expect(localMotion(scene([0]), scene([0, 1]))).toBeGreaterThan(share);
+    const share = DEFAULT_LOOK_SETTINGS.motionShare;
+    // A finger rising between two samples: 5×20 px in the thumbnail (fingers in clips 1–2 change
+    // 4–15% of the picture between samples). Below ~3% (a far or thin part) it does not count as
+    // movement: the look may then come mid-action, as before, but it is never skipped.
+    const finger = scene([0]);
+    for (let y = 4; y < 24; y++) for (let x = 40; x < 45; x++) finger[y * THUMB_W + x] = 60;
+    expect(motion(scene([0]), finger)).toBeLessThan(level);
+    expect(localMotion(scene([0]), finger)).toBeGreaterThan(share);
+    expect(localMotion(scene([0]), scene([0, 1]))).toBeLessThan(share); // 3×14 px part: too small
     // Noise, light and 1 px tremor are not movement.
     expect(localMotion(scene([0, 1]), scene([0, 1], { noise: 8, seed: 3 }))).toBeLessThanOrEqual(share);
+    expect(localMotion(scene([0, 1]), scene([0, 1], { dx: 1, dy: 1, noise: 8, seed: 6 }))).toBeLessThanOrEqual(share);
     expect(localMotion(scene([0, 1]), scene([0, 1], { light: 20, noise: 6, seed: 5 }))).toBeLessThanOrEqual(share);
     expect(localMotion(scene([0, 1]), scene([0, 1], { dx: 1, dy: -1 }))).toBeLessThanOrEqual(share);
   });

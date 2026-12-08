@@ -24,6 +24,8 @@ export interface LookSettings {
   changeShare: number;
   /** Mean grey-level difference (0–255) between two samples, 0.4 s apart, that counts as movement. */
   motionLevel: number;
+  /** Share of strongly changed pixels between two samples that counts as local movement (one finger). */
+  motionShare: number;
   /** How long the scene must settle before a CHANGE or CONFIRM look. */
   stillMs: number;
   /** Shortest time between the starts of two looks, whatever the reason. */
@@ -43,6 +45,8 @@ export interface LookSettings {
 export const DEFAULT_LOOK_SETTINGS: LookSettings = {
   changeShare: 0.005,
   motionLevel: 8,
+  // Hand tremor on a still pose reaches ~2.5% (p99 2.2%, clips 1–2); a finger moving is 4–15%.
+  motionShare: 0.03,
   stillMs: 1200,
   minGapMs: 5000,
   priorityGapMs: 2000,
@@ -66,6 +70,7 @@ export function lookSettingsFromEnv(): LookSettings {
   return {
     changeShare: num(process.env.NEXT_PUBLIC_OBSERVE_CHANGE_SHARE, d.changeShare),
     motionLevel: num(process.env.NEXT_PUBLIC_OBSERVE_MOTION_LEVEL, d.motionLevel),
+    motionShare: num(process.env.NEXT_PUBLIC_OBSERVE_MOTION_SHARE, d.motionShare),
     stillMs: num(process.env.NEXT_PUBLIC_OBSERVE_STILL_MS, d.stillMs),
     minGapMs: num(process.env.NEXT_PUBLIC_OBSERVE_MIN_GAP_MS, d.minGapMs),
     priorityGapMs: num(process.env.NEXT_PUBLIC_OBSERVE_PRIORITY_GAP_MS, d.priorityGapMs),

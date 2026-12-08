@@ -8,6 +8,7 @@ import type { LookSettings } from './schedule';
 const SETTINGS: LookSettings = {
   changeShare: 0.005,
   motionLevel: 8,
+  motionShare: 0.03,
   stillMs: 1000,
   minGapMs: 2000,
   priorityGapMs: 2000,

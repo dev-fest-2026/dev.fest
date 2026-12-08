@@ -153,7 +153,7 @@ export class Heartbeat {
     const moving =
       !!this.previous &&
       (motion(current, this.previous) > this.settings.motionLevel ||
-        localMotion(current, this.previous) > this.settings.changeShare);
+        localMotion(current, this.previous) > this.settings.motionShare);
     if (moving) this.movedAt = now;
     const settled = this.wasMoving && !moving;
     if (settled) this.settledAt = now;
