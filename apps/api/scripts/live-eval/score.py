@@ -37,6 +37,23 @@ GT = {
 NEG = re.compile(r"\b(not|no longer|isn't|aren't|cannot|can't|never)\b", re.I)
 
 
+def load_gt(clip, path):
+    """Ground truth: built-in for the four finger/camera clips, else <clip>.gt.json next to the
+    reports file: {"absent_until": s, "windows": [[a,b]...], "states": [[a,b,["c1",...]]...],
+    "actions": [[a,b,"criterion id or word in change"]...], "criteria": ["c1",...]}."""
+    if clip in GT:
+        g = dict(GT[clip])
+        g['criteria'] = [f'c{i}' for i in range(1, 6)]
+        g['states'] = [(a, b, {f'c{i}' for i in up}) for a, b, up in g['states']]
+        g['actions'] = [(a, b, f) for a, b, f in g['actions']]
+        return g
+    import os
+    j = json.load(open(os.path.join(os.path.dirname(path) or '.', f'{clip}.gt.json')))
+    return {'absent_until': j.get('absent_until', 0), 'windows': [tuple(w) for w in j.get('windows', [])],
+            'states': [(a, b, set(up)) for a, b, up in j.get('states', [])],
+            'actions': [tuple(a) for a in j.get('actions', [])], 'criteria': j['criteria'], 'words': j.get('words', {})}
+
+
 def gt_up(g, t):
     if t < g['absent_until']:
         return 'absent'
@@ -53,8 +70,14 @@ def fingers_named(text):
     return [name for name, rx in FINGER_RE if re.search(rx, text)]
 
 
-def score(clip, rows):
-    g = GT[clip]
+def action_named(g, finger, text):
+    words = g.get('words', {}).get(finger) or [finger]
+    if finger in dict(FINGER_RE):
+        return finger in fingers_named(text)
+    return any(w.lower() in (text or '').lower() for w in words)
+
+
+def score(clip, rows, g):
     s = defaultdict(float)
     ok = [r for r in rows if not r.get('missed')]
     s['reports'] = len(ok)
@@ -68,8 +91,9 @@ def score(clip, rows):
             continue
         upset = set() if up == 'absent' else up
         all_sat = True
-        for i in range(1, 6):
-            c = crit.get(f'c{i}')
+        for cid in g['criteria']:
+            i = cid
+            c = crit.get(cid)
             st = c['status'] if c else 'NOT_VISIBLE'
             guarded = 'NOT_VISIBLE' if st == 'SATISFIED' and NEG.search(c['evidence']) else st
             s['judged'] += 1
@@ -84,32 +108,32 @@ def score(clip, rows):
             if st != 'SATISFIED' and i in upset:
                 s['missedSAT'] += 1
             all_sat &= st == 'SATISFIED'
-        if all_sat and len(upset) < 5:
+        if all_sat and len(upset) < len(g['criteria']):
             s['falseReady'] += 1
     # actions
     delays = []
     for a, b, finger in g['actions']:
         hits = [r for r in ok if a <= r['clipT'] <= b + 8 and r['args'].get('change')]
-        right = [r for r in hits if finger in fingers_named(r['args']['change'])]
+        right = [r for r in hits if action_named(g, finger, r['args']['change'])]
         if right:
             s['actionsNamed'] += 1
             delays.append(right[0]['clipT'] - b)
-        elif any(fingers_named(r['args']['change']) for r in hits):
+        elif g['criteria'] == [f'c{i}' for i in range(1, 6)] and any(fingers_named(r['args']['change']) for r in hits):
             s['wrongFinger'] += 1
     s['actions'] = len(g['actions'])
     s['delay'] = sum(delays) / len(delays) if delays else float('nan')
     for r in ok:
-        named = fingers_named(r['args'].get('change'))
+        named = fingers_named(r['args'].get('change')) if clip in GT else (r['args'].get('change') or '').strip()
         if named and not any(a - 1 <= r['clipT'] <= b + 8 for a, b, _ in g['actions'] + [(w[0], w[1], '') for w in g['windows']]):
             s['falseAction'] += 1
     return s
 
 
-def summary(by):
+def summary(by, gts):
     """Per clip and arm, summed over runs: rates a reader can compare directly."""
     agg = defaultdict(lambda: defaultdict(float))
     for (clip, arm, run), rows in by.items():
-        s = score(clip, rows)
+        s = score(clip, rows, gts[clip])
         a = agg[(clip, arm)]
         a['runs'] += 1
         for k, v in s.items():
@@ -130,20 +154,23 @@ def summary(by):
 
 def main():
     by = defaultdict(list)
+    gts = {}
     paths = [p for p in sys.argv[1:] if not p.startswith('--')]
     for path in paths:
-        clip = next(c for c in GT if c in path)
+        import os
+        clip = next((c for c in GT if c in path), os.path.basename(path).split('.')[0])
+        gts[clip] = load_gt(clip, path)
         for line in open(path):
             if line.strip():
                 r = json.loads(line)
                 by[(clip, r['arm'], r['run'])].append(r)
     if '--summary' in sys.argv:
-        return summary(by)
+        return summary(by, gts)
     cols = ['reports', 'missed', 'latency', 'tokens', 'actionsNamed', 'actions', 'wrongFinger', 'falseAction', 'delay',
             'judged', 'correct', 'abstain', 'falseSAT', 'falseSAT_guarded', 'missedSAT', 'falseReady']
     print('clip,arm,run,' + ','.join(cols))
     for (clip, arm, run), rows in sorted(by.items()):
-        s = score(clip, rows)
+        s = score(clip, rows, gts[clip])
         print(f'{clip},{arm},{run},' + ','.join(f'{s[c]:.1f}' if isinstance(s[c], float) else str(s[c]) for c in cols))
 
 

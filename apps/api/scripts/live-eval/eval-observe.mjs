@@ -12,11 +12,13 @@ import { z } from 'zod';
 import { perceptionModelSchema } from '@guidelens/shared';
 import { OBSERVE_SYSTEM_INSTRUCTION, observeContextText } from '../../src/perception/prompts.ts';
 import { decide } from '../../src/perception/decide.ts';
-import { STEP } from './step.mjs';
+import { STEP as FINGER_STEP } from './step.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]]] : a), []),
 );
+// --step <file.json>: the step for a recorded real-object clip (same shape as step.mjs); default the finger test.
+const STEP = args.step ? JSON.parse(fs.readFileSync(args.step, 'utf8')) : FINGER_STEP;
 const MODEL = args.model ?? 'gemini-3.5-flash-lite';
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const { $schema: _s, ...schema } = z.toJSONSchema(perceptionModelSchema, { target: 'draft-2020-12' });

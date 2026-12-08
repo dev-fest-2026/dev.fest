@@ -112,6 +112,25 @@ describe('LiveSessionClient', () => {
     expect(s2.sent).toContainEqual({ realtimeInput: { text: 'STEP 1' } });
   });
 
+  it('restart drops the session: new token, no resumption handle, pending report failed', async () => {
+    const { client, sockets, token, openLast } = setup();
+    const ctx = client.setContext('STEP 1');
+    await openLast('h1');
+    await ctx;
+    const pending = client.report(5000);
+    await flush();
+    client.restart();
+    await expect(pending).rejects.toThrow('restarted');
+    const again = client.setContext('STEP 2');
+    const s2 = await openLast();
+    await again;
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(s2.sent[0]).toEqual({ setup: {} });
+    expect(s2.sent).toContainEqual({ realtimeInput: { text: 'STEP 2' } });
+    expect(s2.sent).not.toContainEqual({ realtimeInput: { text: 'STEP 1' } });
+    expect(sockets).toHaveLength(2);
+  });
+
   it('drops frames while the session is down instead of queueing them', () => {
     const { client } = setup();
     expect(client.sendFrame('AAAA')).toBe(false);

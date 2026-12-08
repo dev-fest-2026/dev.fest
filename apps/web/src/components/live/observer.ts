@@ -34,6 +34,10 @@ export interface LiveSettings {
   reportTimeoutMs: number;
   /** A report older than this when it arrives is dropped (the scene may have moved on). */
   maxAgeMs: number;
+  /** attempt = one session for the whole attempt; step = a fresh session for every step. */
+  sessionScope: 'attempt' | 'step';
+  /** Reopen the session after this long, carrying the last observation over as text; 0 = never. */
+  rotateMs: number;
   /** Failed Live looks in a row before falling back to /observe (live mode). */
   fallbackAfter: number;
   /** Heartbeat pacing while Live answers (cheaper and faster than /observe). */
@@ -61,6 +65,8 @@ export function liveSettingsFromEnv(search = ''): LiveSettings {
     reportTimeoutMs: num(process.env.NEXT_PUBLIC_LIVE_REPORT_TIMEOUT_MS, 6000),
     maxAgeMs: num(process.env.NEXT_PUBLIC_LIVE_MAX_AGE_MS, 8000),
     fallbackAfter: num(process.env.NEXT_PUBLIC_LIVE_FALLBACK_AFTER, 3),
+    sessionScope: process.env.NEXT_PUBLIC_LIVE_SESSION === 'step' ? 'step' : 'attempt',
+    rotateMs: num(process.env.NEXT_PUBLIC_LIVE_ROTATE_MS, 0),
     look: {
       minGapMs: num(process.env.NEXT_PUBLIC_LIVE_MIN_GAP_MS, 3000),
       periodicMs: num(process.env.NEXT_PUBLIC_LIVE_PERIODIC_MS, 10_000),
@@ -82,6 +88,7 @@ export interface ObserverDeps {
   reportApi: (input: LiveReportInput) => Promise<ObservationResult>;
   contextApi: () => Promise<LiveContext>;
   session: {
+    restart: () => void;
     setContext: (text: string) => Promise<void>;
     sendFrame: (frame: string) => boolean;
     report: (timeoutMs: number) => Promise<LiveReport>;
@@ -101,18 +108,34 @@ export function createObserve(deps: ObserverDeps): Observe {
   const { settings: s } = deps;
   const stats: ObserverStats = { liveReports: 0, liveFailures: 0, dropped: 0, fellBack: false };
   let contextStep: string | null = null;
+  let openedAt = 0;
   let failuresInRow = 0;
   /** Shadow Live keeps its own memory chain, so its confirmations work as they would live. */
   let shadowMemory: ObservationResult['memory'] | null = null;
 
   /** Frame → session → report → API. Null when Live could not answer in time. */
   async function liveLook(request: ObserveRequest, shadowOf: LiveReportInput['shadowOf'], mode: 'live' | 'shadow') {
-    if (contextStep !== request.stepId) {
+    const newStep = contextStep !== request.stepId;
+    const fresh =
+      (newStep && s.sessionScope === 'step' && contextStep !== null) ||
+      (s.rotateMs > 0 && contextStep !== null && deps.now() - openedAt >= s.rotateMs);
+    if (fresh) {
+      deps.session.restart();
+      deps.log('live:fresh', newStep ? 'step' : 'rotate');
+    }
+    if (newStep || fresh) {
       const ctx = await deps.contextApi();
       // The attempt moved on while asking: the heartbeat drops this look anyway.
       if (ctx.stepId !== request.stepId) throw Object.assign(new Error('Step changed'), { status: 409 });
-      await deps.session.setContext(ctx.text);
+      // A rotated session starts without history: hand over the last observation, marked as such.
+      const m = request.memory?.stepId === request.stepId ? request.memory : null;
+      const carry = m
+        ? `
+PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do not copy it): ${JSON.stringify({ state: m.lastState, criteria: m.lastCriteria })}`
+        : '';
+      await deps.session.setContext(ctx.text + carry);
       contextStep = request.stepId;
+      openedAt = deps.now();
     }
     deps.session.sendFrame(request.frame);
     if (s.settleMs > 0) {

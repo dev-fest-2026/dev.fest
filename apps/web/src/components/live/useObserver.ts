@@ -41,7 +41,7 @@ export function useObserver(attemptId: string, active: boolean, observeHeartbeat
       observeApi: (input) => heartbeatRef.current(input),
       reportApi: (input: LiveReportInput) => api<ObservationResult>(`/attempts/${attemptId}/live/report`, { method: 'POST', json: input }),
       contextApi: () => api<LiveContext>(`/attempts/${attemptId}/live/context`),
-      session: session ?? { setContext: async () => {}, sendFrame: () => false, report: () => Promise.reject(new Error('no session')) },
+      session: session ?? { restart: () => {}, setContext: async () => {}, sendFrame: () => false, report: () => Promise.reject(new Error('no session')) },
       log,
     });
     setLive({ observe, session });

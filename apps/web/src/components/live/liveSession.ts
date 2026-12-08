@@ -191,6 +191,22 @@ export class LiveSessionClient {
     });
   }
 
+  /**
+   * Drops this session and starts clean on the next use: new token, no resumption handle, so the
+   * model has no earlier context (fix for sticky states in long sessions; see observer.ts).
+   */
+  restart(): void {
+    const ws = this.ws;
+    this.ws = null;
+    this.ready = null;
+    this.handle = null;
+    this.session = null;
+    this.context = null;
+    this.fail('Live session restarted');
+    ws?.close();
+    this.deps.log?.('live:restart');
+  }
+
   close(): void {
     this.closed = true;
     this.fail('Live session closed');

@@ -16,22 +16,30 @@ import path from 'node:path';
 import { z } from 'zod';
 import { perceptionModelSchema } from '@guidelens/shared';
 import { LIVE_SYSTEM_INSTRUCTION, observeContextText } from '../../src/perception/prompts.ts';
-import { STEP } from './step.mjs';
+import { STEP as FINGER_STEP } from './step.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]]] : a), []),
 );
+// --step <file.json>: the step for a recorded real-object clip (same shape as step.mjs); default the finger test.
+// A file may also hold {"steps": [{"from": seconds, "step": {...}}, ...]} for a multi-step clip.
+const STEP_FILE = args.step ? JSON.parse(fs.readFileSync(args.step, 'utf8')) : FINGER_STEP;
+const STEPS = STEP_FILE.steps ?? [{ from: 0, step: STEP_FILE }];
+// attempt = one session, new STEP text at a step change; step = a fresh session per step.
+const SCOPE = args.scope ?? 'attempt';
 const ARM = args.arm ?? 'sparse';
 const EVERY = Number(args.every ?? 3);
 const MODEL = args.model ?? 'gemini-3.8-live';
 const RUN = args.run ?? '1';
 // Wait between a report's frame and "Report now." (ms). 0 = same instant, as first built.
 const SETTLE = Number(args.settle ?? 0);
-const ARM_NAME = SETTLE ? `${ARM}+settle${SETTLE}` : ARM;
+// Reopen the session every ROTATE s, carrying the last report's state over as text (0 = never).
+const ROTATE = Number(args.rotate ?? 0);
+const ARM_NAME = [ARM, SETTLE && `settle${SETTLE}`, ROTATE && `rotate${ROTATE}`, args.scope && `scope-${SCOPE}`].filter(Boolean).join('+');
 const key = (process.env.GEMINI_API_KEY ?? '').trim();
 if (!args.frames || !key) throw new Error('need --frames and GEMINI_API_KEY');
 
-const CONTEXT = `STEP ${observeContextText(STEP, null)}`;
+let CONTEXT = `STEP ${observeContextText(STEPS[0].step, null)}`;
 const { $schema: _s, ...parametersJsonSchema } = z.toJSONSchema(perceptionModelSchema);
 const TOOL = { name: 'report_observation', description: 'Report what the camera shows now for the current step. Call it every time you are asked for a report.', parametersJsonSchema };
 
@@ -53,13 +61,14 @@ if (ARM === 'dense') {
   for (const l of looks) events.push([l.t, 'report', frameAt(l.t), l.trigger]);
   if (ARM === 'gated-stream') for (let t = 1; t <= end; t += 1) if (!looks.some((l) => Math.abs(l.t - t) < 0.5)) events.push([t, 'frame', frameAt(t)]);
 }
+for (const st of STEPS.slice(1)) events.push([st.from, 'step', st]);
 events.sort((a, b) => a[0] - b[0]);
 
 const URL_ = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${key}`;
 const out = [];
 const t0 = Date.now();
 
-function open() {
+function open(carry = null) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(URL_);
     const s = { ws, pending: null, tokens: null, frames: 0, unprompted: 0 };
@@ -75,7 +84,8 @@ function open() {
     ws.onmessage = async (m) => {
       const msg = JSON.parse(typeof m.data === 'string' ? m.data : Buffer.from(await m.data.arrayBuffer()).toString());
       if (msg.setupComplete) {
-        ws.send(JSON.stringify({ realtimeInput: { text: CONTEXT } }));
+        ws.send(JSON.stringify({ realtimeInput: { text: carry ? `${CONTEXT}
+${carry}` : CONTEXT } }));
         resolve(s);
       }
       if (msg.usageMetadata?.totalTokenCount) s.tokens = msg.usageMetadata.totalTokenCount;
@@ -84,7 +94,7 @@ function open() {
         if (!s.pending) { s.unprompted++; continue; }
         const p = s.pending;
         s.pending = null;
-        out.push({ arm: ARM_NAME, run: RUN, clipT: p.t, trigger: p.trigger ?? null, latencyMs: Date.now() - p.at, framesSent: s.frames, tokens: s.tokens, args: fc.args });
+        out.push({ arm: ARM_NAME, run: RUN, stepId: [...STEPS].reverse().find((x) => x.from <= p.t).step.id, clipT: p.t, trigger: p.trigger ?? null, latencyMs: Date.now() - p.at, framesSent: s.frames, tokens: s.tokens, args: fc.args });
         s.frames = 0;
       }
     };
@@ -102,9 +112,24 @@ const prompt = (s, t, trigger) => {
 
 let session = ARM === 'fresh' ? null : await open();
 const startedAt = Date.now();
+let openedAt = 0;
+let rotations = 0;
+/** What the last report said, as the API's step memory would carry it. */
+const carryOver = () => {
+  const last = out.filter((r) => !r.missed).at(-1);
+  if (!last) return null;
+  const crit = Object.fromEntries((last.args.criteria ?? []).map((c) => [c.criterionId, c.status]));
+  return `PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do not copy it): ${JSON.stringify({ state: last.args.observedState, criteria: crit })}`;
+};
 for (const [t, kind, f, trigger] of events) {
   const wait = startedAt + t * 1000 - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  if (ROTATE && session && t - openedAt >= ROTATE && !session.pending) {
+    session.ws.close();
+    session = await open(carryOver());
+    openedAt = t;
+    rotations++;
+  }
   if (ARM === 'fresh' && kind === 'report') {
     const s = await open();
     frame(s, f);
@@ -113,6 +138,15 @@ for (const [t, kind, f, trigger] of events) {
     await new Promise((r) => setTimeout(r, 5000));
     if (s.pending) { missed++; out.push({ arm: ARM_NAME, run: RUN, clipT: t, missed: true }); }
     s.ws.close();
+    continue;
+  }
+  if (kind === 'step') {
+    CONTEXT = `STEP ${observeContextText(f.step, null)}`;
+    if (SCOPE === 'step' && session) {
+      session.ws.close();
+      session = await open();
+      openedAt = t;
+    } else if (session) send(session, { realtimeInput: { text: CONTEXT } });
     continue;
   }
   if (kind === 'frame') frame(session, f);
@@ -128,5 +162,5 @@ session?.ws.close();
 const file = args.out ?? `reports-${ARM}-${RUN}.jsonl`;
 fs.appendFileSync(file, out.map((r) => JSON.stringify(r)).join('\n') + '\n');
 const ok = out.filter((r) => !r.missed);
-console.log(JSON.stringify({ arm: ARM_NAME, run: RUN, reports: ok.length, missed, latencyMeanMs: Math.round(ok.reduce((a, r) => a + r.latencyMs, 0) / (ok.length || 1)), seconds: Math.round((Date.now() - t0) / 1000), unprompted: session?.unprompted ?? 0 }));
+console.log(JSON.stringify({ arm: ARM_NAME, run: RUN, reports: ok.length, missed, latencyMeanMs: Math.round(ok.reduce((a, r) => a + r.latencyMs, 0) / (ok.length || 1)), seconds: Math.round((Date.now() - t0) / 1000), unprompted: session?.unprompted ?? 0, rotations }));
 process.exit(0);

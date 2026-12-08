@@ -112,18 +112,30 @@ never flags camera motion as such.
 6. **Object identity and tracking:** hand boxes are returned but coarse. Finger identity is fragile: the model was off by one finger in round 1 and named 4 wrong fingers in the dense arm. No tracker is justified by this data.
 7. **Variance is high** (n = 1–3 runs per arm). Treat differences under about 2 actions as noise.
 
+## 4b. Sticky sessions: rotation tested (2026-12-08, clip 2 = one 98 s step)
+
+| Arm | Runs | Actions named | Ring / little caught | State acc. | False SATISFIED / 100 | False "looks done" / 100 |
+|---|---|---|---|---|---|---|
+| **Gated + 1 fps stream, one session (the default)** | 4 | **17/20** | **4/4 runs** | **0.99** | **0.3** | **1.2** |
+| + reopen every 60 s, last observation carried over | 2 | 6/10 | ring 0/2 | 0.94 | 1.1 | 2.3 |
+| + reopen every 30 s | 2 | 7/10 | ring 0/2 | 0.90 | 6.7 | 6.8 |
+
+- **The stickiness of 4.2 came from the settle setting, not from session length.** The default (stream on, settle off) stayed current to the end of the 98 s step in 4/4 runs.
+- **Rotation is harmful here.** Every cold start missed the action in progress, and the carried-over text produced false SATISFIED. `NEXT_PUBLIC_LIVE_ROTATE_MS` stays available but defaults to 0.
+- **A session per step** (`NEXT_PUBLIC_LIVE_SESSION=step`) is built and unit-tested, but it cannot be measured on single-step clips. It is to be tested on the multi-step real-camera recordings. Expect a cold-start cost at each step start, as with rotation.
+- **Long steps:** 98 s is the longest tested. Steps over 2 minutes need the real-camera long-step clip.
+
 ## 5. Recommendation
 
 **Lightweight hybrid, validated in shadow mode first.** Use the heartbeat as the trigger, plus a
 1 fps stream into one Live session, with every report validated, guarded, and passed through
-`decide()`. `/verify` is unchanged. Do not switch the default observer to Live until real-camera
-shadow runs confirm two things: (a) that the stickiness can be controlled, for example by a new
-session per step, which is not yet tested; and (b) the false-"looks done" advantage on physical
-objects.
+`decide()`. `/verify` is unchanged. Keep one session per attempt, without rotation. Do not switch
+the default observer to Live until real-camera shadow runs and recorded-clip replays confirm the
+false-"looks done" advantage on physical objects and steps longer than 2 minutes.
 
 ## 6. Limitations and open issues
 
-- **State inertia in long sessions** (see 4.2). Candidate fix: reopen the session on each step change, or every N minutes. Untested.
+- **State inertia** (4.2) was tied to settle and is not seen with the default config (4b). It is still unverified for steps longer than about 100 s.
 - **Concurrent sessions** share 65K tokens per minute per key: about 3–4 simultaneous users before reports are lost. This matters for any multi-user demo.
 - Reference images are not sent into the Live session (text context only).
 - In shadow mode the stream is on, so Live and `/observe` see different inputs between looks. That is intended (Live as it would run), but it is not a pure model A/B.

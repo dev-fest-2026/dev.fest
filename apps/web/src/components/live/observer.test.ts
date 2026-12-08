@@ -20,12 +20,13 @@ function make(mode: LiveSettings['mode'], over: Partial<LiveSettings> = {}) {
   const settings = { ...liveSettingsFromEnv(), mode, settleMs: 1000, ...over };
   const deps = {
     settings,
-    now: () => 0,
+    now: vi.fn(() => 0),
     sleep: vi.fn(async () => {}),
     observeApi: vi.fn(async () => result('IN_PROGRESS', 'heartbeat')),
     reportApi: vi.fn(async () => result('MISTAKE', 'live')),
     contextApi: vi.fn(async () => ({ stepId: STEP, text: 'STEP …' })),
     session: {
+      restart: vi.fn(),
       setContext: vi.fn(async () => {}),
       sendFrame: vi.fn(() => true),
       report: vi.fn(async () => ({ args: { a: 1 }, latencyMs: 1000, framesSent: 1, totalTokens: 50 })),
@@ -99,6 +100,39 @@ describe('observer modes', () => {
     deps.reportApi.mockRejectedValue(Object.assign(new Error('conflict'), { status: 409 }));
     await expect(observe(request)).rejects.toMatchObject({ status: 409 });
     expect(observe.stats.fellBack).toBe(false);
+  });
+});
+
+describe('fresh sessions (sticky-state fix)', () => {
+  const STEP2 = '00000000-0000-4000-8000-000000000002';
+  it('attempt scope keeps one session across steps', async () => {
+    const { observe, deps } = make('live', { sessionScope: 'attempt' });
+    await observe(request);
+    deps.contextApi.mockResolvedValue({ stepId: STEP2, text: 'STEP 2' });
+    await observe({ ...request, stepId: STEP2 });
+    expect(deps.session.restart).not.toHaveBeenCalled();
+    expect(deps.session.setContext).toHaveBeenLastCalledWith('STEP 2');
+  });
+  it('step scope opens a fresh session for a new step', async () => {
+    const { observe, deps } = make('live', { sessionScope: 'step' });
+    await observe(request);
+    expect(deps.session.restart).not.toHaveBeenCalled(); // the first step uses the first session
+    deps.contextApi.mockResolvedValue({ stepId: STEP2, text: 'STEP 2' });
+    await observe({ ...request, stepId: STEP2 });
+    expect(deps.session.restart).toHaveBeenCalledTimes(1);
+  });
+  it('rotation reopens a long-running session and hands over the last observation', async () => {
+    const { observe, deps } = make('live', { rotateMs: 60_000 });
+    await observe(request);
+    deps.now.mockReturnValue(30_000);
+    await observe(request);
+    expect(deps.session.restart).not.toHaveBeenCalled();
+    deps.now.mockReturnValue(61_000);
+    const memory = { stepId: STEP, observations: 3, lastState: 'two fingers up', lastCriteria: { c1: 'SATISFIED' as const }, streak: null };
+    await observe({ ...request, memory });
+    expect(deps.session.restart).toHaveBeenCalledTimes(1);
+    expect(deps.session.setContext).toHaveBeenLastCalledWith(expect.stringContaining('PREVIOUS OBSERVATION'));
+    expect(deps.session.setContext).toHaveBeenLastCalledWith(expect.stringContaining('two fingers up'));
   });
 });
 
