@@ -400,3 +400,40 @@ All five steps approved. From the API log:
 Fix (built after run 2): a step's first look no longer waits for speech (`heartbeat.ts`; other pause
 reasons still hold it), and a step's first spoken advice queues behind the instruction instead of
 cutting it off (`LiveGuide.tsx`). Later looks still pause while speech plays (H6).
+
+## 19. Model comparison and parent tracking (2026-12-09, after run 2)
+
+Run 2 failed visually: wrong fingers read as correct, no red marker, arrows almost never drawn.
+Tested on the five run 2 check photos (one per pose, ground truth checked by eye). Scripts and
+photos stay in the session scratchpad; nothing was committed and the architecture is unchanged.
+
+**Recognition, evidence-first prompt** (no step, no expected result, no memory; each finger's
+evidence, then EXTENDED / FOLDED / UNSURE; similar parts identified by order from a distinctive one):
+
+| Model | Finger states right | Newly raised (wrong) finger seen |
+|---|---|---|
+| Flash Lite (2 runs) | 50/50 | 8/8 |
+| Flash (1 run) | 25/25 | 4/4 |
+| Live (2 runs) | 40/50 (5 wrong, 5 unsure) | 6/8 |
+
+Same photos with the current observe prompt (ring finger raised on the middle step): "correct" 4/4;
+cropped to the hand: 6/6. The failure is the prompt (expected result, previous step and the model's
+own last description in the context), not the model or the resolution.
+
+**Evidence-first + the step's conditions in one call** (Flash Lite, 9 cases x 2): 17/18 verdicts
+right; the miss was the hardest case (ring raised on the middle step), where the conditions pulled
+the part list back toward the expected pose. Parts without the conditions got that case right every time.
+
+**Parent-object tracking** (anchor seeded on the hand's box, the part moves with it, offset scaled
+by the hand's size; MediaPipe landmarks as ground truth, 2.5 s answer delay):
+
+| Clip | Part | Seeds refused | Shown | Error median / p90 (% width) |
+|---|---|---|---|---|
+| clip1 | index direct / via hand | 3/3 / 0/3 | 0% / 57% | - / 2.6, 8.3 |
+| clip1 | ring direct / via hand | 2/3 / 0/3 | 32% / 57% | 1.8, 2.1 / 1.5, 8.7 |
+| clip2 | index direct / via hand | 11/31 / 0/31 | 63% / 95% | 0.5, 1.0 / 0.5, 5.5 |
+| clip2 | ring direct / via hand | 10/31 / 0/31 | 66% / 95% | 0.5, 1.9 / 0.4, 2.3 |
+
+Via the parent the part is never refused and is shown far more often at the same median error; the
+p90 grows when the part itself moves relative to the parent (the action), so its graphic should hide
+once the part moves and wait for the next look.
