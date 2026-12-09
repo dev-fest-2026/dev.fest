@@ -308,3 +308,20 @@ guide for the step returns once two looks agree again.
 
 Flash Lite (the default observer) is still unchecked for Phases 4–5: its daily free quota was
 exhausted at the time.
+
+## 14. Flash Lite recheck of Phases 4–5 (2026-12-09)
+
+Same frames, app prompt `observe-v5`, real `decide()`, Flash Lite (the default observer); every
+result drawn and checked by eye. Latency 1.6–8.8 s per look (mostly 2.5–4 s).
+
+| Case | Result |
+|---|---|
+| Fingers, "raise the middle finger" (6 looks) | Guide on the first look only (box loose over the folded fingers, never confirmed); then it correctly saw the middle finger raised and went IN_PROGRESS → READY. **No stale guide**, unlike Live. |
+| Desk, "mug in front of the container" (3 looks) | Box on the mug every look, arrow to the container, points within 150: confirmed and drawn. Correct. |
+| Fingers, "raise only the index", middle also up | Confirmed MISTAKE on the 2nd look; red box on the middle finger each look (re-located, not copied), "lower". Correct. |
+| Desk, "kettle 30 cm from the bottle" | Ready, no mistake (same as Live). |
+| Desk, "mug left of the container" (mug is on the right) | **Wrong state**: said the mug is already left and went READY. A state error, not a guidance error; the formal check still owns approval. |
+
+**Reading:** Flash Lite is better than Live for guidance here: correct finger state, fresh boxes
+each look, and both correct mistake locations. The remaining risk is state judgment (left/right
+relations), which spatial guidance does not change.
