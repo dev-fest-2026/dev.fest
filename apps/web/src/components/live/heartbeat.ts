@@ -178,8 +178,10 @@ export class Heartbeat {
     const share = plain > this.settings.changeShare ? tolerantChangedShare(this.observed, current) : plain;
     this.reportScene(!moving && share <= this.settings.changeShare);
 
-    // A step's first look does not wait for its instruction to be read out; later looks do (H6).
-    const paused = this.looks === 0 ? [...this.paused].some((r) => r !== 'speech') : this.paused.size > 0;
+    // Looks never wait for a line being said: on the Arduino video the step instruction alone held
+    // them back 5-11 s per step. What a look finds is queued behind the line, or interrupts it for a
+    // correction (LiveGuide). Speech is still tracked as a pause reason for the page's display.
+    const paused = [...this.paused].some((r) => r !== 'speech');
     if (this.busy || this.budgetOut || paused || now < this.retryAt) {
       this.keep(now, current);
       return;

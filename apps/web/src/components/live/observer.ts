@@ -127,6 +127,8 @@ export function createObserve(deps: ObserverDeps): Observe {
   const { settings: s } = deps;
   const stats: ObserverStats = { liveReports: 0, liveFailures: 0, dropped: 0, fallbackLooks: 0, checkLooks: 0, fellBack: false };
   let lastObserveAt = deps.now();
+  /** Flash Lite checks are skipped until then, after one failed (quota or outage): Live answers. */
+  let checksOffUntil = 0;
   let fallbackUntil = 0;
   let contextStep: string | null = null;
   let openedAt = 0;
@@ -213,6 +215,7 @@ export function createObserve(deps: ObserverDeps): Observe {
    * at least every crossCheckMs one look is Flash Lite's, for mistakes Live keeps missing.
    */
   function flashLiteLook(request: ObserveRequest): string | null {
+    if (deps.now() < checksOffUntil) return null;
     const streak = request.memory?.stepId === request.stepId ? request.memory.streak : null;
     if (streak && !streak.confirmed && (streak.key === 'READY' || /^(KNOWN|PREMATURE|UNEXPECTED|VIOLATED|PART):/.test(streak.key)))
       return `confirm ${streak.key}`;
@@ -266,7 +269,16 @@ export function createObserve(deps: ObserverDeps): Observe {
     if (check) {
       stats.checkLooks++;
       deps.log('live:check', check);
-      return observeApi(request);
+      try {
+        return await observeApi(request);
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status && status < 500 && status !== 429) throw e; // 409, 401…: the heartbeat handles it
+        // Flash Lite down or out of quota: Live answers this look and the next ones for a while,
+        // instead of every pending confirmation failing (run 5, Arduino video: guidance stopped).
+        checksOffUntil = deps.now() + s.fallbackMs;
+        deps.log('live:checkFailed', (e as Error).message);
+      }
     }
     let failure: Error;
     try {

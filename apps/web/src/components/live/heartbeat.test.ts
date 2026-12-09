@@ -310,18 +310,15 @@ describe('heartbeat controller', () => {
     expect(u.requests).toHaveLength(1);
   });
 
-  it('H6: no automatic look while speech plays; looking resumes after it', async () => {
+  it('H6: looks go on while a line is spoken (a change is looked at without waiting for it)', async () => {
     const t = setup();
     await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
-    await t.answer(result('s1')); // the step's first look is not held back by speech (see timely guidance)
+    await t.answer(result('s1'));
     t.requests.length = 0;
     t.hb.pause('speech');
     t.show(CHANGED);
-    await wait(10_000);
-    expect(t.requests).toHaveLength(0);
-    t.hb.resume('speech');
-    await wait(SAMPLE_MS);
-    expect(t.requests).toHaveLength(1);
+    await wait(SETTINGS.minGapMs + SETTINGS.stillMs + SAMPLE_MS * 2);
+    expect(t.requests.map((r) => r.trigger)).toEqual(['CHANGE']);
   });
 
   it('H7: after stop nothing is sampled, sent or reported, even a late answer', async () => {

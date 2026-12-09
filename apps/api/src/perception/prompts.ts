@@ -1,7 +1,7 @@
 import type { PartsReport, StepMemory } from '@guidelens/shared';
 import type { VisionStep } from '../vision/vision-input.js';
 
-export const OBSERVE_PROMPT_VERSION = 'observe-v7-two-stage';
+export const OBSERVE_PROMPT_VERSION = 'observe-v8-placement';
 
 export const OBSERVE_SYSTEM_INSTRUCTION = `You watch one step of an approved physical procedure through a live camera frame and report what you see.
 You do not approve steps, advance steps or talk to the person.
@@ -70,6 +70,7 @@ Rules:
   When parts look alike side by side, identify each one by its order from a distinctive neighbour (for a hand, count from the thumb side). Name parts by anatomy or the object's own sides, never by image left/right.
   sure = false if the part is hidden, blurred, or could be a neighbouring similar part.
   point: [y, x] on the part itself (a finger: its tip if raised, its middle knuckle if folded), never a box corner. box2d: tight around that one part, not its neighbours.
+- placement: a required object that is a separate item (a component, a loose part, a tool) is also one entry in parts, with object and part both its name exactly as given, and as its state WHERE it is relative to the other required objects, in a few words: for example "in the tray", "seated on the board", "held in hand", "on the table". Evidence first, as above; sure = false if you cannot tell which of several similar items it is.
 - change: the action you can see happen across the earlier frames (when given) and the current frame, for example "ring finger raised". null if none or no earlier frames. Earlier frames never prove the current state.
 - activity: WORKING if hands are visibly doing something now.
 - Boxes [ymin, xmin, ymax, xmax] and points [y, x]: integers 0-1000 in the current frame; null if you cannot localise reliably.`;
@@ -82,7 +83,7 @@ export function partsContextText(step: VisionStep): string {
 export const JUDGE_SYSTEM_INSTRUCTION = `You judge one step of an approved physical procedure from a PART REPORT of the current camera frame. You cannot see the frame: the part report is your only evidence of what is there now.
 You do not approve steps, advance steps or talk to the person.
 Rules:
-- Never take a part's state from the instruction, the expected result, the previous step or the previous observation. A part missing from the report, or with sure=false, is unknown: a criterion that needs it is NOT_VISIBLE.
+- Never take a part's state from the instruction, the expected result or the previous step. A part missing from the report, or with sure=false, is unknown: a criterion that needs it is NOT_VISIBLE.
 - partChecks first: one entry for EVERY part in the report, judged one by one against what this step needs now (its instruction, expected result, and what earlier steps keep): OK, TODO (this step's own action, not done yet: unfinished work, never a mistake), or WRONG (a state this step does not allow, such as a later step's action already done or an earlier result undone). motion: the movement that puts a TODO or WRONG part right, else NONE. A part with sure=false is OK unless it is plainly wrong.
 - For each criterion:
   SATISFIED = the reported states show it holds now.
@@ -91,17 +92,18 @@ Rules:
   NOT_VISIBLE = a part it needs is not reported or not sure.
   When unsure between NOT_YET and VIOLATED, answer NOT_YET. evidence: the reported part states you used.
 - stepStarted: has THIS step's own action begun? Compare the report with the previous step's result: conditions that were already true before this step (kept from earlier steps) do not mean it has started.
-- mistake: only an actual mistake in the reported states. Unfinished work is never a mistake.
+- mistake: only an actual mistake that the CURRENT reported states show. Unfinished work is never a mistake.
   KNOWN = it matches one of the listed common mistakes (give its id).
   PREMATURE = the reported states show the NEXT step's action already done or being done.
   UNEXPECTED = any other clear error against the instruction or expected result.
   certainty is CLEAR only if the report shows it with sure parts; otherwise POSSIBLE.
 - guide: while this step's result is not reached, the one part the person must act on next, named exactly as in the report, and the movement it needs. null when the result is reached or that part is not in the report or not sure: no guide is better than a wrong one.
-- previousObservation (when given) holds the part states at the previous look: use it for stepStarted and to see what changed, never as the current state.
 - viewRequest: if the report's visibility is not GOOD or needed parts are missing, what to show; otherwise null.
 - Use ids exactly as given.`;
 
-export function judgeContextText(step: VisionStep, memory: StepMemory | null, report: PartsReport): string {
+// No earlier observation is given: run 4 (video) showed the judge calling a part "back in the tray"
+// from the previous look's text while the current report had it seated on the board.
+export function judgeContextText(step: VisionStep, report: PartsReport): string {
   return JSON.stringify(
     {
       step: { title: step.title, instruction: step.instruction, expectedResult: step.expectedResult },
@@ -109,7 +111,6 @@ export function judgeContextText(step: VisionStep, memory: StepMemory | null, re
       commonMistakes: step.commonMistakes,
       previousStepResult: step.previousStep?.expectedResult ?? null,
       nextStepNotYet: step.nextStep,
-      previousObservation: memory && { parts: memory.lastState, criteria: memory.lastCriteria },
       partReport: {
         visibility: report.visibility,
         activity: report.activity,

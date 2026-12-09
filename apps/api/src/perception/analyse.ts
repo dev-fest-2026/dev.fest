@@ -99,7 +99,7 @@ export async function judgeParts(
     : await gemini.generateStructured({
         job: 'observe',
         systemInstruction: JUDGE_SYSTEM_INSTRUCTION,
-        parts: [{ text: judgeContextText(step, previous, seen.data) }],
+        parts: [{ text: judgeContextText(step, seen.data) }],
         schema: judgeModelSchema,
         temperature: 0,
         timeoutMs: 15_000,
