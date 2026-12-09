@@ -25,8 +25,9 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   // After create: ConfigModule has loaded the .env files into process.env by now.
   copyOutputTo(process.env.API_LOG_FILE);
-  // Live frames for /attempts/:id/observe arrive as base64 JSON (about 50–150 KB).
-  app.useBodyParser('json', { limit: '2mb' });
+  // Live frames for /attempts/:id/observe arrive as base64 JSON (about 50–150 KB, plus up to 4
+  // earlier keyframes of ~30 KB; the schema caps each frame).
+  app.useBodyParser('json', { limit: '3mb' });
   app.setGlobalPrefix('api');
   // Validates @Body({ schema }) / @Param(..., { schema }) with the shared Zod schemas.
   app.useGlobalPipes(new StandardSchemaValidationPipe());

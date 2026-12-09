@@ -1,0 +1,8 @@
+{
+ "about": "Truth for clip2-finger.webm (98.8 s, local only) judged against step-2 (raise the index finger) of finger-cases.json, read from the frames. Times in clip seconds; frames inside a marked action or before the thumb is up are not scored. Used by apps/api/scripts/eval-observe-history.mjs --truth.",
+ "states": [
+  { "from": 19.7, "to": 33.2, "phase": "NOT_STARTED", "shows": "thumb up, index folded" },
+  { "from": 37.3, "to": 51.4, "phase": "READY_TO_VERIFY", "shows": "thumb and index up" },
+  { "from": 54.7, "to": 98.8, "phase": "MISTAKE", "shows": "middle (then ring, little) also up: premature for step 2" }
+ ]
+}

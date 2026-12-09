@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import CenterFocusStrong from '@mui/icons-material/CenterFocusStrong';
 import TaskAlt from '@mui/icons-material/TaskAlt';
@@ -22,14 +22,19 @@ import { measureQuality } from '../camera/quality';
 import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
-import { overlayBoxes } from './overlay';
+import { GuidanceLayer } from './guidance/GuidanceLayer';
+import { agrees, guidanceScene, guideShown, MISTAKE_ANCHOR, parentFor, placeScene, TARGET_ANCHOR } from './guidance/rules';
+import type { GridBox } from './guidance/scene';
+import { useAnchors } from './guidance/useAnchors';
+import { lookSettingsFor } from './observer';
 import { lookSettingsFromEnv } from './schedule';
+import { useObserver } from './useObserver';
 import type { VoiceControl } from './useVoice';
 
 /**
  * Live guidance for the current step. The heartbeat (heartbeat.ts, schedule.ts) decides when to
  * look; the voice (voice.ts) says what is already on screen; boxes are drawn only while the picture
- * still matches the analysed frame (overlay.ts). Directional guidance comes from the approved
+ * still matches the analysed frame (guidance/). Directional guidance comes from the approved
  * workflow text; no model call is made to repeat it. Observation is advisory: only "Check my step"
  * approves.
  */
@@ -111,15 +116,55 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   const qc = useQueryClient();
   const { voice: speech, speaking } = voice;
 
+  // EXPERIMENT: who answers the heartbeat's looks (heartbeat / live / shadow, see observer.ts).
+  const observer = useObserver(attemptId, open && camera.ready, observe);
+  const observeFn = observer.observe;
+  const stream = observer.stream;
+  const settings = lookSettingsFor(SETTINGS, observer.settings);
+
   const heartbeat = useRef<Heartbeat | null>(null);
   const stepId = useRef(step.id);
   const adviceSaid = useRef<TaggedAdvice | null>(null);
+  /** performance.now() when the frame being analysed was captured, and of the last answer's frame (anchors.ts). */
+  const captureAt = useRef(0);
+  const observedAt = useRef(0);
+  const tracker = useAnchors(videoRef, open && camera.ready);
+  const [anchored, setAnchored] = useState<{ result: ObservationResult; labels: Set<string>; confirmed: boolean } | null>(null);
+  /** The last answer and whether its guide agreed with the one before (two looks on the same part). */
+  const guideHistory = useRef<{ result: ObservationResult; confirmed: boolean } | null>(null);
+  // Each answer re-places the anchors on the parts it boxed, in the frame it analysed; a box with
+  // nothing to follow stays untracked (shown only while the picture is unchanged).
+  useEffect(() => {
+    if (!observation) return;
+    let confirmed = guideHistory.current?.result === observation && guideHistory.current.confirmed;
+    if (guideHistory.current?.result !== observation) {
+      const before = guideHistory.current?.result.stepId === observation.stepId ? guideHistory.current.result.guide : null;
+      confirmed = agrees(before, observation.guide);
+      guideHistory.current = { result: observation, confirmed };
+    }
+    const labels = new Set<string>();
+    if (tracker) {
+      tracker.clear();
+      for (const h of observation.highlights) if (tracker.seed(h.label, h.box2d as GridBox, observedAt.current)) labels.add(h.label);
+      // A part follows the object it sits in (a finger with the hand): small plain parts give the
+      // tracker too little to hold on to themselves (§20).
+      const objects = observation.highlights.filter((h) => labels.has(h.label)).map((h) => ({ label: h.label, box2d: h.box2d as GridBox }));
+      const seedPart = (id: string, box: GridBox) => {
+        const parent = parentFor(box, objects);
+        return parent ? tracker.seedWithin(id, parent, box, observedAt.current) : tracker.seed(id, box, observedAt.current);
+      };
+      if (observation.guide && seedPart(TARGET_ANCHOR, observation.guide.box2d)) labels.add(TARGET_ANCHOR);
+      const wrong = observation.mistake?.where;
+      if (wrong && seedPart(MISTAKE_ANCHOR, wrong.box2d)) labels.add(MISTAKE_ANCHOR);
+    }
+    setAnchored({ result: observation, labels, confirmed });
+  }, [tracker, observation]);
 
   // The heartbeat runs while the camera is open; it is stopped (late answers dropped) when it closes.
   useEffect(() => {
-    if (!open || !camera.ready) return;
+    if (!open || !camera.ready || !observeFn) return;
     const canvas = document.createElement('canvas');
-    const hb = new Heartbeat(stepId.current, SETTINGS, {
+    const hb = new Heartbeat(stepId.current, settings, {
       now: Date.now,
       sample: () => {
         const video = videoRef.current;
@@ -132,10 +177,18 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         const quality = measureQuality(video, video.videoWidth, video.videoHeight);
         if (quality.tooDark) return { skipped: 'dark' };
         if (quality.blurry) return { skipped: 'blurry' };
+        captureAt.current = performance.now();
         const blob = await jpeg(video, 640, 0.75);
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
-      observe,
+      // Evidence of the action between looks: smaller, and no quality gate (a blurred hand still shows motion).
+      keyframe: async () => {
+        const video = videoRef.current;
+        if (!video?.videoWidth) return null;
+        const blob = await jpeg(video, 480, 0.7);
+        return blob ? base64(blob) : null;
+      },
+      observe: observeFn,
       onBusy: setLooking,
       onScene: setSceneMatches,
       onSkipped: (reason, moving) => {
@@ -146,13 +199,15 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       onResult: (result) => {
         setHint(null);
         setSceneMatches(false); // the next sample says whether the picture still matches
+        observedAt.current = captureAt.current;
         setObservation(result);
         const before = adviceSaid.current?.stepId === result.stepId ? adviceSaid.current : null;
         const next = nextAdvice(before, result);
         const tagged = next && (next === before ? before : { ...next, stepId: result.stepId });
         adviceSaid.current = tagged;
         setAdvice(tagged);
-        if (next && tagged !== before) speech.say(spoken(next), next.severity === 'success' ? 'queue' : 'interrupt');
+        // A step's first advice waits for the step's instruction instead of cutting it off.
+        if (next && tagged !== before) speech.say(spoken(next), next.severity === 'success' || !before ? 'queue' : 'interrupt');
       },
       onError: (kind, message) => {
         if (kind === 'budget') {
@@ -177,7 +232,21 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       hb.stop();
       heartbeat.current = null;
     };
-  }, [open, camera.ready, observe, qc, speech, videoRef]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settings are fixed per page load
+  }, [open, camera.ready, observeFn, qc, speech, videoRef]);
+
+  // EXPERIMENT: optional extra frames into the Live session between looks (NEXT_PUBLIC_LIVE_STREAM_MS).
+  useEffect(() => {
+    const ms = observer.settings.streamMs;
+    if (!open || !camera.ready || observer.settings.mode === 'heartbeat' || ms <= 0 || checking) return;
+    const timer = setInterval(async () => {
+      const video = videoRef.current;
+      if (!video?.videoWidth || document.hidden) return;
+      const blob = await jpeg(video, 640, 0.7);
+      if (blob) stream(await base64(blob));
+    }, ms);
+    return () => clearInterval(timer);
+  }, [open, camera.ready, checking, observer.settings, stream, videoRef]);
 
   // Pause reasons follow the page: a check, watching off, a line being said (guide H6).
   useEffect(() => {
@@ -187,7 +256,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
     set('check', checking);
     set('off', !auto);
     set('speech', speaking);
-  }, [checking, auto, speaking, open, camera.ready]);
+  }, [checking, auto, speaking, open, camera.ready, observeFn]);
 
   // A new step: clean memory, late answers for the old step dropped.
   useEffect(() => {
@@ -212,7 +281,14 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
 
   const track = camera.stream?.getVideoTracks()[0];
   const mirrored = track?.getSettings().facingMode !== 'environment';
-  const boxes = observation && sceneMatches && !checking ? overlayBoxes(observation.highlights, mirrored) : [];
+  const placed = anchored?.result === observation ? anchored : null;
+  const scene = useMemo(() => {
+    if (!observation || checking) return [];
+    // A tracked graphic follows its part; an untracked one is shown only while the picture still matches the analysed frame.
+    const tracked = (a: string) => placed?.labels.has(a) ?? false;
+    const showGuide = guideShown(observation.guide, placed?.confirmed ?? false, tracked(TARGET_ANCHOR));
+    return placeScene(guidanceScene(observation, showGuide), tracked, sceneMatches);
+  }, [observation, checking, sceneMatches, placed]);
   const manual = step.manualChecks.map((text, i) => ({ id: `m${i + 1}`, text }));
   const used = usage.data;
 
@@ -233,6 +309,14 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
                     Voice
                   </Stack>
                 }
+              />
+            )}
+            {observer.settings.mode !== 'heartbeat' && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={observer.stats?.fellBack ? 'warning' : 'info'}
+                label={`Observer: ${observer.settings.mode}${observer.stats ? ` · Live ${observer.stats.liveReports} ok / ${observer.stats.liveFailures} failed${observer.stats.fallbackLooks ? ` · ${observer.stats.fallbackLooks} by /observe` : ''}${observer.stats.fellBack ? ' (Live paused)' : ''}` : ''}`}
               />
             )}
             {used && (
@@ -273,30 +357,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
           <Box sx={{ position: 'relative', width: '100%', maxWidth: 640, mx: 'auto' }}>
             {/* Only the picture is mirrored (front camera); boxes are placed for it and labels stay readable. */}
             <Box component="video" ref={videoRef} muted playsInline autoPlay aria-label="Camera view" sx={{ display: 'block', width: '100%', borderRadius: 1, bgcolor: 'common.black', transform: mirrored ? 'scaleX(-1)' : undefined }} />
-            {boxes.map((b, i) => (
-              <Box
-                key={i}
-                aria-hidden
-                sx={{
-                  position: 'absolute',
-                  top: `${b.top}%`,
-                  left: `${b.left}%`,
-                  width: `${b.width}%`,
-                  height: `${b.height}%`,
-                  border: 2,
-                  borderColor: 'success.light',
-                  borderRadius: 1,
-                  pointerEvents: 'none',
-                }}
-              >
-                <Typography
-                  variant="caption"
-                  sx={{ position: 'absolute', top: 0, left: 0, transform: 'translateY(-100%)', px: 0.5, borderRadius: 0.5, bgcolor: 'success.light', color: 'common.black', whiteSpace: 'nowrap' }}
-                >
-                  {b.label}
-                </Typography>
-              </Box>
-            ))}
+            <GuidanceLayer scene={scene} mirrored={mirrored} tracker={tracker} />
             {!camera.ready && (
               <CircularProgress aria-label="Opening camera" sx={{ position: 'absolute', top: '45%', left: '45%' }} />
             )}

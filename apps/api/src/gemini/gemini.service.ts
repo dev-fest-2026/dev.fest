@@ -58,6 +58,11 @@ export interface StructuredRequest<T> {
   schema: z.ZodType<T>;
   temperature?: number;
   timeoutMs?: number;
+  /**
+   * Retry a failed call once on the same model (default true). Off for looks: the heartbeat takes
+   * the next look a few seconds later anyway, so a retry only delays it (up to 2× the timeout).
+   */
+  retry?: boolean;
 }
 
 export interface StructuredResult<T> {
@@ -66,6 +71,8 @@ export interface StructuredResult<T> {
   latencyMs: number;
   /** A fallback model answered because the primary was busy: its output deserves extra review. */
   fallback: boolean;
+  /** Tokens billed for this result (all requests, repair included), when the API reports them. */
+  tokens?: { prompt: number; output: number };
 }
 
 /**
@@ -133,7 +140,7 @@ export class GeminiService {
     for (const [index, model] of models.entries()) {
       const isLast = index === models.length - 1;
       try {
-        return { ...(await this.generateWith(model, req, isLast ? 2 : 1)), fallback: index > 0 };
+        return { ...(await this.generateWith(model, req, isLast && req.retry !== false ? 2 : 1)), fallback: index > 0 };
       } catch (error) {
         if (isLast || !(error instanceof GeminiCallError && error.retryable)) throw error;
         this.logger.warn(`[${req.job}] ${model} unavailable (${error.message}); falling back to ${models[index + 1]}`);
@@ -150,7 +157,8 @@ export class GeminiService {
     const started = Date.now();
 
     let parts = req.parts;
-    let output = await this.call(model, req, parts, tries);
+    const tokens = { prompt: 0, output: 0 };
+    let output = await this.call(model, req, parts, tries, tokens);
     let parsed = parseOutput(output, req.schema);
 
     if (!parsed.success) {
@@ -160,7 +168,7 @@ export class GeminiService {
         ...req.parts,
         { text: `Your previous answer was invalid: ${parsed.error}\nReturn the corrected JSON only.` },
       ];
-      output = await this.call(model, req, parts, tries);
+      output = await this.call(model, req, parts, tries, tokens);
       parsed = parseOutput(output, req.schema);
     }
 
@@ -169,12 +177,18 @@ export class GeminiService {
       this.logger.error(`[${req.job}] ${model} output invalid after repair (${latencyMs} ms): ${parsed.error}`);
       throw new GeminiOutputError(`The model's answer did not match the expected format: ${parsed.error}`);
     }
-    this.logger.log(`[${req.job}] ${model} ok in ${latencyMs} ms`);
-    return { data: parsed.data, model, latencyMs };
+    this.logger.log(`[${req.job}] ${model} ok in ${latencyMs} ms (${tokens.prompt} + ${tokens.output} tokens)`);
+    return { data: parsed.data, model, latencyMs, tokens };
   }
 
   /** One request; with tries = 2, retried once on network trouble, rate limits and server errors. */
-  private async call<T>(model: string, req: StructuredRequest<T>, parts: Part[], tries: number): Promise<string> {
+  private async call<T>(
+    model: string,
+    req: StructuredRequest<T>,
+    parts: Part[],
+    tries: number,
+    tokens: { prompt: number; output: number },
+  ): Promise<string> {
     const ai = this.getClient();
     for (let attempt = 1; ; attempt++) {
       this.spend(req.job);
@@ -190,6 +204,8 @@ export class GeminiService {
             abortSignal: AbortSignal.timeout(req.timeoutMs ?? 120_000),
           },
         });
+        tokens.prompt += response.usageMetadata?.promptTokenCount ?? 0;
+        tokens.output += (response.usageMetadata?.candidatesTokenCount ?? 0) + (response.usageMetadata?.thoughtsTokenCount ?? 0);
         return response.text ?? '';
       } catch (error) {
         const retryable = isRetryable(error);

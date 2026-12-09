@@ -60,7 +60,7 @@ describe('nextLook (when the heartbeat asks Gemini)', () => {
   });
 
   it('a subtle or gradual change is never ignored for longer than the cap', () => {
-    expect(trigger({ lastLookAt: T - 120_000, repeats: 50, changedShare: 0.004 })).toBe('PERIODIC');
+    expect(trigger({ lastLookAt: T - 120_000, repeats: 50, changedShare: 0.002 })).toBe('PERIODIC');
   });
 
   it('"looks done" waits for the person to check, unless something changes', () => {
@@ -74,10 +74,29 @@ describe('nextLook (when the heartbeat asks Gemini)', () => {
     expect(trigger({ ...moving, lastLookAt: T - 15_000 })).toBe('MOVING moving');
   });
 
+  it('an action that just ended is looked at after the short priority gap, if the picture changed and settled', () => {
+    const ended = { actionEnded: true, changedShare: 0.02, lastLookAt: T - 2_500 };
+    expect(trigger(ended)).toBe('CHANGE');
+    expect(trigger({ ...ended, lastLookAt: T - 1_500 })).toBe('wait'); // inside the priority gap
+    expect(trigger({ ...ended, changedShare: 0.001 })).toBe('wait'); // nothing new to see
+    expect(trigger({ ...ended, lastMotionAt: T - 300 })).toBe('wait'); // not settled yet
+    expect(trigger({ ...ended, actionEnded: false })).toBe('wait'); // no action: the normal gap
+  });
+
   it('settings switch periodic and moving looks off', () => {
     const off = { ...S, periodicMs: 0, movingMs: 0 };
     expect(trigger({ lastLookAt: T - 600_000 }, off)).toBe('wait');
     expect(trigger({ lastMotionAt: T - 200, lastLookAt: T - 600_000 }, off)).toBe('wait');
     expect(trigger({ changedShare: 0.02 }, off)).toBe('CHANGE');
+  });
+});
+
+describe('nextLook: timely guidance', () => {
+  const soon = { lastLookAt: T - S.priorityGapMs };
+  it('a step start or an unconfirmed guide looks after the short gap, only while still', () => {
+    expect(trigger({ ...soon, stepStart: true })).toBe('START');
+    expect(trigger({ ...soon, guidePending: true })).toBe('CONFIRM');
+    expect(trigger({ lastLookAt: T - S.priorityGapMs + 100, stepStart: true })).toBe('wait');
+    expect(trigger({ ...soon, stepStart: true, lastMotionAt: T })).toBe('wait'); // moving: the action is still going
   });
 });

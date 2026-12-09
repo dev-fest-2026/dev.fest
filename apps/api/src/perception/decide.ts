@@ -3,6 +3,7 @@ import type {
   ObservationPhase,
   ObservationResult,
   PerceptionModelOutput,
+  SpatialPart,
   StepMemory,
 } from '@guidelens/shared';
 import type { VisionStep } from '../vision/vision-input.js';
@@ -22,12 +23,57 @@ export interface Decision {
 
 type Box = [number, number, number, number];
 const norm = (text: string) => text.trim().toLowerCase();
+/** "none", "no change", "nothing changed"…: the model saying there was no action, not naming one. */
+const NO_CHANGE =
+  /^(?:none|null|n\/a|unchanged|no action|(?:nothing(?: has)?(?: visibly)? changed|no(?: visible)? changes?)(?: since [^.]*)?)\.?$/i;
 
 function validBox(box: number[] | null): Box | null {
   if (!box || box.length !== 4 || !box.every(Number.isFinite)) return null;
   const [y0, x0, y1, x1] = box.map(Math.round) as Box;
   const inRange = [y0, x0, y1, x1].every((v) => v >= 0 && v <= 1000);
   return inRange && y0 < y1 && x0 < x1 ? [y0, x0, y1, x1] : null;
+}
+
+type Point = [number, number];
+function validPoint(p: number[] | null | undefined): Point | null {
+  if (!p || p.length !== 2 || !p.every(Number.isFinite)) return null;
+  const [y, x] = p.map(Math.round) as Point;
+  return y >= 0 && y <= 1000 && x >= 0 && x <= 1000 ? [y, x] : null;
+}
+
+/**
+ * A located part (the guide's target, or a mistake's wrong part), kept only when it can be drawn: a named target with a valid
+ * box (the point defaults to the box centre, a point outside the box is not trusted). The part acted
+ * on belongs to one of the step's objects, so its centre must lie inside one of their boxes (10 %
+ * margin): a "finger" placed on a face, or a part on the wrong object, is dropped.
+ */
+/** The guide's part, with how surely it can be told apart from similar neighbours (unknown = POSSIBLE). */
+function usableGuide(raw: PerceptionModelOutput['guide'], objects: { box2d: Box }[]): ObservationResult['guide'] {
+  const part = usablePart(raw, objects);
+  return part && { ...part, certainty: raw?.certainty === 'CLEAR' ? 'CLEAR' : 'POSSIBLE' };
+}
+
+function usablePart(raw: PerceptionModelOutput['guide'] | NonNullable<PerceptionModelOutput['mistake']>['where'], objects: { box2d: Box }[]): SpatialPart | null {
+  const box = raw && raw.target.trim() ? validBox(raw.box2d) : null;
+  if (!raw || !box) return null;
+  const cy = (box[0] + box[2]) / 2;
+  const cx = (box[1] + box[3]) / 2;
+  const onObject = objects.some(({ box2d: [y0, x0, y1, x1] }) => {
+    const my = (y1 - y0) * 0.1;
+    const mx = (x1 - x0) * 0.1;
+    return cy >= y0 - my && cy <= y1 + my && cx >= x0 - mx && cx <= x1 + mx;
+  });
+  if (!onObject) return null;
+  const given = validPoint(raw.point);
+  // A point on (or outside) the box edge is usually a copied corner, not a place on the part.
+  const inside = given && given[0] > box[0] && given[0] < box[2] && given[1] > box[1] && given[1] < box[3];
+  return {
+    target: raw.target.trim(),
+    box2d: box,
+    point: inside ? given : [Math.round((box[0] + box[2]) / 2), Math.round((box[1] + box[3]) / 2)],
+    motion: raw.motion,
+    goal: validPoint(raw.goal),
+  };
 }
 
 /** Keeps only a mistake the step can support; a KNOWN id that does not exist becomes UNEXPECTED. */
@@ -67,6 +113,9 @@ function usableMistake(
  * An unfinished step is never a mistake: correction needs an explicit mistake or a VIOLATED
  * criterion, confirmed over consecutive observations. Never approves anything.
  */
+/** Streaks that wait for confirmation before anything is said: readiness and mistakes. */
+const GATED_KEY = /^(READY$|KNOWN:|PREMATURE:|UNEXPECTED:|VIOLATED:|PART:)/;
+
 export function decide(
   step: VisionStep,
   raw: PerceptionModelOutput,
@@ -97,7 +146,8 @@ export function decide(
   const mandatory = step.criteria.filter((c) => c.mandatory);
   const mistake = usableMistake(raw.mistake, step);
   const violated = mandatory.find((c) => statuses[c.id] === 'VIOLATED');
-  const change = previous ? raw.change?.trim() || null : null;
+  const said = raw.change?.trim() ?? '';
+  const change = previous && said && !NO_CHANGE.test(said) ? said : null;
 
   let candidate: ObservationPhase;
   let key: string | null;
@@ -105,7 +155,10 @@ export function decide(
   let message = '';
   if (mistake) {
     candidate = 'MISTAKE';
-    key = `${mistake.kind}:${mistake.mistakeId ?? ''}`;
+    // Two looks naming the same wrong part agree even when they label the mistake differently
+    // (e.g. KNOWN, then PREMATURE): the part is what the red marker shows.
+    const part = raw.mistake?.where?.target?.trim().toLowerCase();
+    key = part ? `PART:${part}` : `${mistake.kind}:${mistake.mistakeId ?? ''}`;
     if (mistake.kind === 'UNEXPECTED') needed = n + 1;
     if (moving) needed += 1;
     message = mistake.fix;
@@ -140,6 +193,32 @@ export function decide(
     message = `To start: ${step.instruction}`;
   }
 
+  // A look that cannot see the step's part neither confirms nor cancels a pending "looks done" or
+  // mistake: the streak waits for a look that can see (Arduino run 6: Flash Lite, blind to a tiny
+  // part, reset Live's READY every time). Nothing is said meanwhile; the person keeps working.
+  const pending = previous?.streak;
+  if (key === 'UNSEEN' && pending && !pending.confirmed && GATED_KEY.test(pending.key)) {
+    return {
+      candidate,
+      result: {
+        stepId: step.id,
+        phase: 'IN_PROGRESS',
+        message: null,
+        highlights,
+        mistake: null,
+        observedState: raw.observedState.trim(),
+        change,
+        guide: null,
+        memory: {
+          stepId: step.id,
+          observations: previous.observations + 1,
+          lastState: previous.lastState,
+          lastCriteria: previous.lastCriteria,
+          streak: pending,
+        },
+      },
+    };
+  }
   const same = key !== null && previous?.streak?.key === key ? previous.streak : null;
   const count = same ? same.count + 1 : 1;
   const confirmed = count >= needed;
@@ -162,10 +241,14 @@ export function decide(
               kind: mistake.kind,
               mistakeId: mistake.mistakeId,
               evidence: mistake.evidence,
+              // Located only for a model-reported mistake (a violated criterion has no place).
+              where: usablePart(raw.mistake?.where, highlights),
             }
           : null,
       observedState: raw.observedState.trim(),
       change,
+      // Only while the person still has to act; never while a mistake or readiness is being confirmed.
+      guide: candidate === 'NOT_STARTED' || candidate === 'IN_PROGRESS' ? usableGuide(raw.guide, highlights) : null,
       memory: {
         stepId: step.id,
         observations: (previous?.observations ?? 0) + 1,

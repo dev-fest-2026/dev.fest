@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedShare, motion, THUMB_H, THUMB_W } from './change';
+import { changedShare, localMotion, motion, THUMB_H, THUMB_W, tolerantChangedShare } from './change';
 import { DEFAULT_LOOK_SETTINGS } from './schedule';
 
 // Synthetic scene: a dark object on a light background with thin parts on top (fingers, screws, a
@@ -35,10 +35,39 @@ describe('changedShare (is a new state worth a look?)', () => {
     expect(changed(scene([0, 1]), scene([0, 1, 2], { dx: 2, dy: 1, noise: 8, seed: 9 }))).toBe(true);
   });
 
+  it('the tolerant test still sees one small part added, removed or swapped', () => {
+    const tol = (a: Float32Array, b: Float32Array) => tolerantChangedShare(a, b) > DEFAULT_LOOK_SETTINGS.changeShare;
+    expect(tol(scene([0]), scene([0, 1]))).toBe(true); // a part added
+    expect(tol(scene([0, 1, 2]), scene([0, 2]))).toBe(true); // removed
+    expect(tol(scene([0, 1]), scene([0, 2]))).toBe(true); // swapped
+    expect(tol(scene([0, 1]), scene([0, 1, 2], { dx: 2, dy: 1, noise: 8, seed: 9 }))).toBe(true); // with drift and noise
+    expect(tol(scene([0, 1]), scene([0, 1], { dx: -3, dy: 2, noise: 8, seed: 3 }))).toBe(false);
+    expect(tol(scene([0, 1]), scene([0, 1], { light: 20, noise: 6, seed: 5 }))).toBe(false);
+    // The edge residue it removes is measured on real frames (PERCEPTION-EVALUATION.md, I2).
+  });
+
   it('motion is high while the scene moves, low when only noise differs', () => {
     // Between two samples 0.4 s apart a moving hand or tool shifts several thumbnail pixels.
     const level = DEFAULT_LOOK_SETTINGS.motionLevel;
     expect(motion(scene([0]), scene([0], { dx: 6, dy: 2 }))).toBeGreaterThan(level);
     expect(motion(scene([0]), scene([0], { noise: 6, seed: 4 }))).toBeLessThan(level);
+  });
+
+  it('local motion sees one finger moving that the mean difference averages away', () => {
+    const level = DEFAULT_LOOK_SETTINGS.motionLevel;
+    const share = DEFAULT_LOOK_SETTINGS.motionShare;
+    // A finger rising between two samples: 5×20 px in the thumbnail (fingers in clips 1–2 change
+    // 4–15% of the picture between samples). Below ~3% (a far or thin part) it does not count as
+    // movement: the look may then come mid-action, as before, but it is never skipped.
+    const finger = scene([0]);
+    for (let y = 4; y < 24; y++) for (let x = 40; x < 45; x++) finger[y * THUMB_W + x] = 60;
+    expect(motion(scene([0]), finger)).toBeLessThan(level);
+    expect(localMotion(scene([0]), finger)).toBeGreaterThan(share);
+    expect(localMotion(scene([0]), scene([0, 1]))).toBeLessThan(share); // 3×14 px part: too small
+    // Noise, light and 1 px tremor are not movement.
+    expect(localMotion(scene([0, 1]), scene([0, 1], { noise: 8, seed: 3 }))).toBeLessThanOrEqual(share);
+    expect(localMotion(scene([0, 1]), scene([0, 1], { dx: 1, dy: 1, noise: 8, seed: 6 }))).toBeLessThanOrEqual(share);
+    expect(localMotion(scene([0, 1]), scene([0, 1], { light: 20, noise: 6, seed: 5 }))).toBeLessThanOrEqual(share);
+    expect(localMotion(scene([0, 1]), scene([0, 1], { dx: 1, dy: -1 }))).toBeLessThanOrEqual(share);
   });
 });

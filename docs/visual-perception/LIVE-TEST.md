@@ -22,15 +22,15 @@ Gemini does all recognition. Every look is logged with its reason (`[observe] CH
 
 | Reason | When | Why |
 |---|---|---|
-| `CHANGE` | The picture really changed since the last look and settled for 1.5 s | Fast reaction. 64×48 grey thumbnails compared at the best shift of up to 3 px with brightness evened out: drift and auto-exposure are ignored, one small part (a finger, a screw) added, removed or swapped counts |
+| `CHANGE` | The picture really changed since the last look and settled for 1.2 s (movement = mean grey change, or ≥3% of pixels changing strongly between samples: a finger moving, not hand tremor). Right after an action ends, after only 2 s instead of 5 s (priority) | Fast reaction. 64×48 grey thumbnails compared at the best shift of up to 3 px with brightness evened out, and a pixel counts only if nothing in its 3×3 neighbourhood matches (sub-pixel edge shifts of a hand-held camera ignored): >0.25% changed = new state. One small part (a finger, a screw) added, removed or swapped counts. See [PERCEPTION-EVALUATION.md](PERCEPTION-EVALUATION.md) |
 | `CONFIRM` | A mistake was seen but not confirmed yet: after the 5 s gap, moving or not | Corrections need confirmation; no change is required for the second look, and it does not wait for the slower moving pace (a correction comes about 5 s plus one answer later) |
 | `PERIODIC` | No look for 20 s | Subtle or gradual changes the detector misses. The wait doubles while answers repeat (40, 80 s, capped at `MAX_PERIODIC_MS`, default 120 s, never below the first interval); any new answer resets it. Not while "Looks done" (waits for the check) |
 | `MOVING` | The scene keeps moving: at most one look every 15 s, first sharp frame | Long continuous actions are not ignored. A mistake seen in a moving frame needs one more look before it is said |
 | `MANUAL` | "Look now" | The person asks |
 
-All triggers share one gate: at least 5 s between automatic looks, one look at a time (claimed
+All triggers share one gate: at least 5 s between the starts of two automatic looks (2 s for a priority look), one look at a time (claimed
 before the frame is even encoded, so "Look now" and a timer tick cannot overlap), no look while a step is being checked (the API refuses one
-without spending a request); blurred or dark frames are skipped. Settings: `NEXT_PUBLIC_OBSERVE_*` in
+without spending a request); blurred or dark frames are skipped. While a look is in flight or held back, up to 4 keyframes of the action (when the scene settles after movement, or every 1.5 s while it moves) are kept and sent with the next look as earlier frames (`NEXT_PUBLIC_OBSERVE_HISTORY`, see [HEARTBEAT-EVIDENCE.md](HEARTBEAT-EVIDENCE.md)). Settings: `NEXT_PUBLIC_OBSERVE_*` in
 `apps/web/.env.development` (0 turns periodic or moving looks off) and `OBSERVE_CONFIRMATIONS` in
 the API (1 for the still-hand finger test; 2 is safer for cluttered real tasks). Tests:
 `apps/web` `npx vitest run`, `apps/api` `src/perception/decide.spec.ts`.
