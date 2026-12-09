@@ -518,3 +518,38 @@ proposes nothing, so no confirm look is triggered (the PERIODIC look is the safe
 session keeps earlier frames in its context, so the bias risk is lower than before (no step text) but
 not zero. Live is a preview model with ephemeral tokens and reconnects; measured on stills, not
 streamed camera video.
+
+## 22. Live + Flash Lite build, and the Arduino Nano video (2026-12-09)
+
+**Build (7703031):** the Live session is stage 1 only (objects to look for, part report, high media
+resolution); `/live/report` runs the same cached text judge as `/observe`. In live mode, Flash Lite
+(`/observe`) answers the second look of a mistake or "looks done", and at least one look every 15 s.
+
+**Test setup:** the manual (`Arduino_Nano_Illustrated_Manual.pdf`, Nano + A4988 + stepper wiring)
+was ingested in 36 s into 9 steps, but the video is a different task: a screen recording of a 3D app
+placing a Nano's 11 parts from a tray. A task with those 11 placements was written by hand. The app ran
+in headless Chrome (the browser pane throttles an idle page and paused the video) with the video as the
+camera at natural speed, voice simulated at about 14 characters a second, and "Check my step" tapped as
+soon as "Looks done" was shown. Parts go on the board from about 35 s (chip) to 96 s, 2-10 s apart.
+
+| Run | Change | Result |
+|---|---|---|
+| 1 | as built | Step 1 never ready: reports said "present / attached", never where; guide "move" drawn on the chip already on the board |
+| 2 | placement state in the part report | Step 1 approved (Looks done 76 s, approved 85 s) but a false mistake ("back in the tray", taken from the previous observation) reset it twice: ~40 s late |
+| 3 | judge without the previous observation | Step 1 approved 8.5 s after the chip went on (verify rejected an early "looks done" from the intro's finished board, then approved). Step 2: Live saw the resonator on the board; Flash Lite never did (a few pixels), so "looks done" was never confirmed |
+| 4 | looks during speech, check fallback | not measured: Flash Lite's daily quota ran out (every call 429) |
+
+Measured delays: Live report 2.1-3.2 s + judge 1.6-2.9 s (0 when cached); Flash Lite look (two calls)
+3-12 s, typically 5 s; verify (Flash) 6-10 s; looks paused 5-11 s while a step instruction was read out
+(fixed in 5ffe1d2, not yet measured).
+
+**Findings:**
+- Chip-sized parts: recognised, placed and verified correctly, including rejecting a premature check.
+- Parts a few pixels wide in the camera frame (resonator, LEDs, button): Flash Lite answers "not
+  visible" (no guess), at 640 and 960 px alike. A full-resolution crop of the board showed them and the
+  look got the resonator right in 1 of 2 (two more calls failed); not built. On a real camera the app
+  already asks the person to move closer.
+- Tracking and mistake markers were not exercised: the 3D scene is static and the video has no
+  wrong placements.
+- Free-tier quota is the limiting resource: four full runs plus probes used Flash Lite's 500/day. Every
+  look and every Live judgement uses Flash Lite, so a demo needs billing or a separate judge quota.
