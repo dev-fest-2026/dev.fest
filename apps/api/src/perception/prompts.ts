@@ -1,7 +1,7 @@
 import type { StepMemory } from '@guidelens/shared';
 import type { VisionStep } from '../vision/vision-input.js';
 
-export const OBSERVE_PROMPT_VERSION = 'observe-v3';
+export const OBSERVE_PROMPT_VERSION = 'observe-v4';
 
 export const OBSERVE_SYSTEM_INSTRUCTION = `You watch one step of an approved physical procedure through a live camera frame and report what you see.
 You do not approve steps, advance steps or talk to the person.
@@ -23,6 +23,7 @@ Rules:
 - change: compare with the previous observation and name the action that happened (for example "index finger raised"). null if nothing changed or there is no previous observation.
 - Earlier frames (when given) were taken after the previous observation and before the current frame, oldest first. Use them only to recognise the action that happened in between (for change), together with the previous observation. Judge the state, criteria, mistake and visibility on the current frame only: an earlier frame never proves the current state.
 - Boxes: [ymin, xmin, ymax, xmax] as integers 0-1000 in the current frame only; null if you cannot localise reliably.
+- guide (shown to the person as a highlight and an arrow): while this step's result is not reached, the one part they must act on next and how. target names that part as it looks; point is [y, x] on the part itself (a finger: its tip if raised, its middle knuckle if folded), never a box corner; box2d is tight around that one part only, not its neighbours; motion is the movement it needs; goal is [y, x] where its point should end up after the movement (for RAISE, LOWER, MOVE, PUSH, PULL), else null. Name parts by the person's anatomy or the object's own sides, not by image left/right. Use null when the result is reached, the part is not clearly visible, or you are not sure which part it is: no guide is better than a wrong one.
 - Use ids and object labels exactly as given.`;
 
 export function observeContextText(

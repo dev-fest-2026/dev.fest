@@ -20,6 +20,20 @@ export const box2dSchema = z.tuple([
   z.number(),
 ]);
 
+/** The movement a guidance arrow shows (docs/spatial-guidance). Task-agnostic. */
+export const GUIDE_MOTIONS = [
+  "RAISE",
+  "LOWER",
+  "MOVE",
+  "PUSH",
+  "PULL",
+  "PRESS",
+  "ROTATE_CW",
+  "ROTATE_CCW",
+  "NONE",
+] as const;
+export type GuideMotion = (typeof GUIDE_MOTIONS)[number];
+
 /** Gemini's answer for one frame (Gemini JSON-Schema subset). The server validates it (decide.ts). */
 export const perceptionModelSchema = z.object({
   visibility: z
@@ -94,6 +108,34 @@ export const perceptionModelSchema = z.object({
     .string()
     .nullable()
     .describe("If the view is not good enough: what to show. Otherwise null."),
+  guide: z
+    .object({
+      target: z
+        .string()
+        .describe(
+          "The one part the person must act on now for this step, named as it looks (e.g. 'index finger', 'left side panel').",
+        ),
+      point: z
+        .array(z.number())
+        .nullable()
+        .describe("[y, x] 0-1000 on the target part itself, not a box corner."),
+      box2d: z
+        .array(z.number())
+        .nullable()
+        .describe("[ymin, xmin, ymax, xmax] 0-1000, tight around the target part only, not its neighbours."),
+      motion: z.enum(GUIDE_MOTIONS).describe("The movement the target needs."),
+      goal: z
+        .array(z.number())
+        .nullable()
+        .describe(
+          "[y, x] 0-1000 where the target's point should end up (RAISE, LOWER, MOVE, PUSH, PULL); otherwise null.",
+        ),
+    })
+    .nullable()
+    .optional()
+    .describe(
+      "Where and how to act next, for an arrow on screen. null if the step's result is reached, the target is not clearly visible, or you are not sure which part it is.",
+    ),
 });
 export type PerceptionModelOutput = z.infer<typeof perceptionModelSchema>;
 
@@ -136,6 +178,19 @@ export const observationResultSchema = z.object({
   observedState: z.string(),
   /** The action recognised since the previous observation, if any. */
   change: z.string().nullable(),
+  /**
+   * Where and how to act next (spatial guidance, advisory): only while the step is not started or in
+   * progress, with a valid box on the target part. Drawing it never approves or advances anything.
+   */
+  guide: z
+    .object({
+      target: z.string(),
+      box2d: box2dSchema,
+      point: z.tuple([z.number(), z.number()]),
+      motion: z.enum(GUIDE_MOTIONS),
+      goal: z.tuple([z.number(), z.number()]).nullable(),
+    })
+    .nullable(),
   memory: stepMemorySchema,
 });
 export type ObservationResult = z.infer<typeof observationResultSchema>;

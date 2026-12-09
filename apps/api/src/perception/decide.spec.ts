@@ -268,3 +268,56 @@ describe('decide (observation phases)', () => {
     ).toBe('IN_PROGRESS');
   });
 });
+
+describe('decide: spatial guide (advisory)', () => {
+  const guide = {
+    target: 'index finger',
+    point: [300, 450],
+    box2d: [250, 400, 500, 500],
+    motion: 'RAISE' as const,
+    goal: [120, 450],
+  };
+
+  it('passes a drawable guide through while the person still has to act', () => {
+    const [r] = run([frame({ guide })]);
+    expect(r!.phase).toBe('IN_PROGRESS');
+    expect(r!.guide).toEqual({ target: 'index finger', box2d: [250, 400, 500, 500], point: [300, 450], motion: 'RAISE', goal: [120, 450] });
+  });
+
+  it('defaults the point to the box centre and drops a bad goal', () => {
+    const [r] = run([frame({ guide: { ...guide, point: [900, 900], goal: [2000, 5] } })]);
+    expect(r!.guide).toMatchObject({ point: [375, 450], goal: null });
+  });
+
+  it('drops a guide without a usable box or target', () => {
+    expect(run([frame({ guide: { ...guide, box2d: null } })])[0]!.guide).toBeNull();
+    expect(run([frame({ guide: { ...guide, target: ' ' } })])[0]!.guide).toBeNull();
+    expect(run([frame({ guide: null })])[0]!.guide).toBeNull();
+    expect(run([frame()])[0]!.guide).toBeNull(); // older answers without the field
+  });
+
+  it('shows no guide while a mistake or readiness is being confirmed', () => {
+    const mistake = run([frame({ guide, mistake: premature })]);
+    expect(mistake[0]!.phase).toBe('IN_PROGRESS'); // gated: not yet confirmed
+    expect(mistake[0]!.guide).toBeNull();
+    const ready = run([frame({ guide, criteria: statuses('SATISFIED', 'SATISFIED') })]);
+    expect(ready[0]!.guide).toBeNull();
+  });
+});
+
+describe('decide: guide point on the box edge', () => {
+  it('is replaced by the box centre (a copied corner, not a place on the part)', () => {
+    const [r] = run([frame({ guide: { target: 'middle finger', point: [472, 667], box2d: [472, 398, 591, 667], motion: 'RAISE', goal: null } })]);
+    expect(r!.guide!.point).toEqual([532, 533]);
+  });
+});
+
+describe('decide: guide must sit on one of the step objects', () => {
+  it('drops a target placed off every object box (e.g. a finger on the face)', () => {
+    const onFace = { target: 'middle finger', point: [285, 584], box2d: [189, 458, 358, 683], motion: 'RAISE' as const, goal: null };
+    const hand = [{ label: 'hand', presence: 'PRESENT' as const, box2d: [400, 250, 900, 650] }];
+    expect(run([frame({ objects: hand, guide: onFace })])[0]!.guide).toBeNull();
+    expect(run([frame({ objects: [{ label: 'hand', presence: 'NOT_VISIBLE', box2d: null }], guide: { ...onFace, box2d: [500, 300, 600, 400], point: [550, 350] } })])[0]!.guide).toBeNull();
+    expect(run([frame({ objects: hand, guide: { ...onFace, box2d: [500, 300, 600, 400], point: [550, 350] } })])[0]!.guide).not.toBeNull();
+  });
+});

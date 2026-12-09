@@ -33,6 +33,42 @@ function validBox(box: number[] | null): Box | null {
   return inRange && y0 < y1 && x0 < x1 ? [y0, x0, y1, x1] : null;
 }
 
+type Point = [number, number];
+function validPoint(p: number[] | null | undefined): Point | null {
+  if (!p || p.length !== 2 || !p.every(Number.isFinite)) return null;
+  const [y, x] = p.map(Math.round) as Point;
+  return y >= 0 && y <= 1000 && x >= 0 && x <= 1000 ? [y, x] : null;
+}
+
+/**
+ * Spatial guidance for the next action, kept only when it can be drawn: a named target with a valid
+ * box (the point defaults to the box centre, a point outside the box is not trusted). The part acted
+ * on belongs to one of the step's objects, so its centre must lie inside one of their boxes (10 %
+ * margin): a "finger" placed on a face, or a part on the wrong object, is dropped.
+ */
+function usableGuide(raw: PerceptionModelOutput['guide'], objects: { box2d: Box }[]): ObservationResult['guide'] {
+  const box = raw && raw.target.trim() ? validBox(raw.box2d) : null;
+  if (!raw || !box) return null;
+  const cy = (box[0] + box[2]) / 2;
+  const cx = (box[1] + box[3]) / 2;
+  const onObject = objects.some(({ box2d: [y0, x0, y1, x1] }) => {
+    const my = (y1 - y0) * 0.1;
+    const mx = (x1 - x0) * 0.1;
+    return cy >= y0 - my && cy <= y1 + my && cx >= x0 - mx && cx <= x1 + mx;
+  });
+  if (!onObject) return null;
+  const given = validPoint(raw.point);
+  // A point on (or outside) the box edge is usually a copied corner, not a place on the part.
+  const inside = given && given[0] > box[0] && given[0] < box[2] && given[1] > box[1] && given[1] < box[3];
+  return {
+    target: raw.target.trim(),
+    box2d: box,
+    point: inside ? given : [Math.round((box[0] + box[2]) / 2), Math.round((box[1] + box[3]) / 2)],
+    motion: raw.motion,
+    goal: validPoint(raw.goal),
+  };
+}
+
 /** Keeps only a mistake the step can support; a KNOWN id that does not exist becomes UNEXPECTED. */
 function usableMistake(
   raw: PerceptionModelOutput['mistake'],
@@ -170,6 +206,8 @@ export function decide(
           : null,
       observedState: raw.observedState.trim(),
       change,
+      // Only while the person still has to act; never while a mistake or readiness is being confirmed.
+      guide: candidate === 'NOT_STARTED' || candidate === 'IN_PROGRESS' ? usableGuide(raw.guide, highlights) : null,
       memory: {
         stepId: step.id,
         observations: (previous?.observations ?? 0) + 1,

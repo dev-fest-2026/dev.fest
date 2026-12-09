@@ -12,6 +12,7 @@ const result = (phase: ObservationResult['phase'], tag: string): ObservationResu
   mistake: null,
   observedState: tag,
   change: null,
+  guide: null,
   memory: { stepId: STEP, observations: 1, lastState: tag, lastCriteria: { c1: 'NOT_YET' }, streak: null },
 });
 const request = { stepId: STEP, frame: 'F', memory: null, trigger: 'CHANGE' as const, moving: false, previousFrames: [] };

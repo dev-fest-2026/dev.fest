@@ -1,0 +1,83 @@
+/**
+ * Guidance rules (docs/spatial-guidance, Phase 4): which graphics to show for an observation. Pure;
+ * task-agnostic (it only sees a target name, a box, a point, a motion and a goal).
+ *
+ * - Not started / in progress: the target part, highlighted, with the movement it needs — but only
+ *   once two looks agree on the part (Phase 1: a wrong part is worse than none). Until then, the
+ *   step's objects as before.
+ * - Ready: the objects in green and "press Check my step". Approval stays with /verify.
+ * - Unsure: no spatial graphics, only what to show the camera.
+ * - Mistake: the objects as before (pointing at the wrong part is Phase 5).
+ */
+import type { GuideMotion, ObservationResult } from '@guidelens/shared';
+import type { GridPoint, Primitive, Scene } from './scene';
+import { highlightsScene } from './scene';
+
+export type Guide = NonNullable<ObservationResult['guide']>;
+
+/** The anchor id of the guide's target part (highlight anchors use the object label). */
+export const TARGET_ANCHOR = 'guide:target';
+/** Two looks agree on the part when they name it alike and point within this distance (0–1000 grid). */
+export const AGREE_DISTANCE = 150;
+
+const VERB: Record<GuideMotion, string> = {
+  RAISE: 'raise',
+  LOWER: 'lower',
+  MOVE: 'move',
+  PUSH: 'push',
+  PULL: 'pull',
+  PRESS: 'press',
+  ROTATE_CW: 'turn clockwise',
+  ROTATE_CCW: 'turn anticlockwise',
+  NONE: '',
+};
+const LINEAR: GuideMotion[] = ['RAISE', 'LOWER', 'MOVE', 'PUSH', 'PULL'];
+
+export function agrees(a: Guide | null | undefined, b: Guide | null | undefined): boolean {
+  if (!a || !b) return false;
+  const same = a.target.trim().toLowerCase() === b.target.trim().toLowerCase();
+  return same && Math.hypot(a.point[0] - b.point[0], a.point[1] - b.point[1]) <= AGREE_DISTANCE;
+}
+
+function guidePrimitives(g: Guide): Primitive[] {
+  const [y0, x0, y1, x1] = g.box2d;
+  const verb = VERB[g.motion];
+  const label = verb ? `${g.target}: ${verb}` : g.target;
+  const out: Primitive[] = [{ kind: 'region', box: g.box2d, tone: 'guide', label, anchor: TARGET_ANCHOR }];
+  // Without a goal, raise/lower still have an obvious direction: about one box height up or down.
+  const goal: GridPoint | null =
+    g.goal ?? (g.motion === 'RAISE' ? [g.point[0] - (y1 - y0), g.point[1]] : g.motion === 'LOWER' ? [g.point[0] + (y1 - y0), g.point[1]] : null);
+  if (LINEAR.includes(g.motion) && goal) out.push({ kind: 'arrow', from: g.point, to: goal, tone: 'guide', anchor: TARGET_ANCHOR });
+  else if (g.motion === 'ROTATE_CW' || g.motion === 'ROTATE_CCW') {
+    const radius = Math.min(120, Math.max(25, (x1 - x0) / 2));
+    out.push({ kind: 'rotate', at: g.point, radius, clockwise: g.motion === 'ROTATE_CW', tone: 'guide', anchor: TARGET_ANCHOR });
+  } else if (g.motion === 'PRESS') out.push({ kind: 'marker', at: g.point, tone: 'guide', anchor: TARGET_ANCHOR });
+  return out;
+}
+
+/** What to draw for one observation; `guideConfirmed` = the previous look agreed on the target part. */
+export function guidanceScene(obs: ObservationResult, guideConfirmed: boolean): Scene {
+  const objects = (tone: Primitive['tone']) => highlightsScene(obs.highlights, tone).map((p) => (p.kind === 'badge' ? p : { ...p, anchor: p.label }));
+  switch (obs.phase) {
+    case 'READY_TO_VERIFY':
+      return [...objects('success'), { kind: 'badge', text: 'Looks done: press "Check my step"', tone: 'success' }];
+    case 'UNCERTAIN':
+      return [{ kind: 'badge', text: obs.message ?? 'Show the work area clearly to the camera', tone: 'caution' }];
+    case 'MISTAKE':
+      return objects('guide');
+    default:
+      return obs.guide && guideConfirmed ? guidePrimitives(obs.guide) : objects('guide');
+  }
+}
+
+/**
+ * Ties primitives to anchors only where one is tracked; the others become static, and a static
+ * graphic is shown only while the picture still matches the analysed frame. Badges always show.
+ */
+export function placeScene(scene: Scene, tracked: (anchor: string) => boolean, pictureMatches: boolean): Scene {
+  return scene.flatMap((p): Primitive[] => {
+    if (p.kind === 'badge') return [p];
+    if (p.anchor && tracked(p.anchor)) return [p];
+    return pictureMatches ? [{ ...p, anchor: undefined }] : [];
+  });
+}

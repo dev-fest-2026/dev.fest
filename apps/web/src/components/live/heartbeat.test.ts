@@ -58,6 +58,7 @@ const result = (stepId: string, phase: ObservationResult['phase'] = 'IN_PROGRESS
   mistake: null,
   observedState: 'hand',
   change: null,
+  guide: null,
   memory: { stepId, observations: 1, lastState: 'hand', lastCriteria: {}, streak: null },
 });
 

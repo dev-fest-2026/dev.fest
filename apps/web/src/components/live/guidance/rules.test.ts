@@ -1,0 +1,58 @@
+import type { ObservationResult } from '@guidelens/shared';
+import { describe, expect, it } from 'vitest';
+import { agrees, guidanceScene, placeScene, TARGET_ANCHOR, type Guide } from './rules';
+
+const guide: Guide = { target: 'Left panel', box2d: [200, 100, 600, 300], point: [400, 200], motion: 'MOVE', goal: [400, 600] };
+const obs = (over: Partial<ObservationResult> = {}): ObservationResult => ({
+  stepId: 's1',
+  phase: 'IN_PROGRESS',
+  message: null,
+  highlights: [{ label: 'panel', box2d: [100, 100, 700, 400] }],
+  mistake: null,
+  observedState: '',
+  change: null,
+  guide,
+  memory: { stepId: 's1', observations: 1, lastState: '', lastCriteria: {}, streak: null },
+  ...over,
+});
+const kinds = (s: { kind: string }[]) => s.map((p) => p.kind);
+
+describe('guidance rules', () => {
+  it('two looks agree on a part when they name it alike and point close together', () => {
+    expect(agrees(guide, { ...guide, target: 'left panel ', point: [450, 250] })).toBe(true);
+    expect(agrees(guide, { ...guide, point: [400, 500] })).toBe(false);
+    expect(agrees(guide, { ...guide, target: 'right panel' })).toBe(false);
+    expect(agrees(null, guide)).toBe(false);
+  });
+
+  it('shows the target and its movement only once confirmed, tied to the target anchor', () => {
+    const shown = guidanceScene(obs(), true);
+    expect(kinds(shown)).toEqual(['region', 'arrow']);
+    expect(shown[0]).toMatchObject({ label: 'Left panel: move', anchor: TARGET_ANCHOR });
+    expect(shown[1]).toMatchObject({ from: [400, 200], to: [400, 600] });
+    expect(guidanceScene(obs(), false)).toEqual([{ kind: 'region', box: [100, 100, 700, 400], tone: 'guide', label: 'panel', anchor: 'panel' }]);
+  });
+
+  it('draws each motion generically: raise without a goal, rotation, press', () => {
+    const up = guidanceScene(obs({ guide: { ...guide, motion: 'RAISE', goal: null } }), true);
+    expect(up[1]).toMatchObject({ kind: 'arrow', from: [400, 200], to: [0, 200] });
+    expect(guidanceScene(obs({ guide: { ...guide, motion: 'ROTATE_CCW', goal: null } }), true)[1]).toMatchObject({ kind: 'rotate', clockwise: false, radius: 100 });
+    expect(kinds(guidanceScene(obs({ guide: { ...guide, motion: 'PRESS' } }), true))).toEqual(['region', 'marker']);
+    expect(kinds(guidanceScene(obs({ guide: { ...guide, motion: 'NONE' } }), true))).toEqual(['region']);
+  });
+
+  it('ready: green objects and a prompt to check; unsure: only what to show, nothing placed', () => {
+    const ready = guidanceScene(obs({ phase: 'READY_TO_VERIFY', guide: null }), true);
+    expect(ready.map((p) => p.tone)).toEqual(['success', 'success']);
+    expect(ready[1]).toMatchObject({ kind: 'badge' });
+    expect(guidanceScene(obs({ phase: 'UNCERTAIN', message: 'Move back' }), true)).toEqual([{ kind: 'badge', text: 'Move back', tone: 'caution' }]);
+  });
+
+  it('untracked graphics show only while the picture matches; tracked ones and badges always', () => {
+    const scene = [...guidanceScene(obs(), true), { kind: 'badge' as const, text: 'x', tone: 'caution' as const }];
+    expect(kinds(placeScene(scene, (a) => a === TARGET_ANCHOR, false))).toEqual(['region', 'arrow', 'badge']);
+    expect(kinds(placeScene(scene, () => false, false))).toEqual(['badge']);
+    const still = placeScene(scene, () => false, true);
+    expect(still.every((p) => p.kind === 'badge' || !p.anchor)).toBe(true);
+  });
+});

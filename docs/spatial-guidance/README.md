@@ -241,3 +241,44 @@ Cost (Node): 1–1.5 ms per sample (p99 10 ms); catching up 2.5 s after an answe
 box, marker and arrow follow the kettle while the camera pans; confidence falls 0.90 → 0.40 and the
 graphics disappear when it is lost. **Not checked:** the task page with a live camera and real
 Gemini answers.
+
+## 12. Phase 4: proactive guidance (built 2026-12-09)
+
+**Contract (additive, same request, no extra call).** `perceptionModelSchema.guide` (optional):
+`target` (part name), `point`, `box2d`, `motion` (`RAISE LOWER MOVE PUSH PULL PRESS ROTATE_CW
+ROTATE_CCW NONE`), `goal`. The prompt (`observe-v4`) asks for it only while the step's result is not
+reached, and for null when unsure ("no guide is better than a wrong one"). Live gets it through the
+same `report_observation` schema.
+
+**Server (`decide()`, pure).** `ObservationResult.guide` is kept only when the candidate phase is
+NOT_STARTED or IN_PROGRESS (never while a mistake or readiness is being confirmed), the box is valid,
+and its centre lies inside one of the step's object boxes (10 % margin). A point on or outside the
+box edge is replaced by the box centre. Phases, confirmations, verification and progression are
+unchanged.
+
+**Client (`guidance/rules.ts`, pure).** In progress / not started: the target region plus the motion
+(arrow to the goal, or one box height up/down for raise/lower; rotation; press marker), shown only
+when **two consecutive looks agree** on the part (same name, points ≤ 150 apart); otherwise the
+step's objects as before. Ready: objects in green and "press Check my step". Unsure: only a badge
+saying what to show. Mistake: unchanged until Phase 5. LiveGuide seeds an anchor for the target, so
+the graphics follow it (Phase 3); untracked graphics keep the show-while-unchanged rule.
+
+**Checked with real Gemini (Live; Flash Lite was refusing calls with "rate limit or quota" at the
+time), app instruction and tool, recorded frames:**
+
+| Case | Result |
+|---|---|
+| Desk, "put the mug in front of the container" (3 frames) | Box on the mug, arrow towards the container, same answer each look: correct. |
+| Fingers, "raise the middle finger", run 1 | Box over all folded fingers, point copied from a box corner (now replaced by the centre). |
+| Fingers, run 2 | **Box on the face, copied unchanged across 4 frames**: the two-look rule alone would have drawn it. Now dropped by the on-object check. |
+| Fingers, run 3 | Box in the air beside the index finger (passes the on-object check; one look only, so not drawn). Live also called the raised middle finger "ring finger", a false mistake (pre-existing Live identity problem; the guide was correctly withheld). |
+
+**Reading:** the pipeline works end to end and the object case is right. Live's finger-level
+guidance is not reliable: it repeats earlier coordinates and confuses fingers. The safety gates stop
+the cases seen, but a wrong box that Live repeats on a large hand box would still be drawn.
+
+**Open before relying on it:**
+- Repeat the check with Flash Lite (the default observer), the observer the demo uses.
+- Run it on a real assembly task.
+- If fingers stay unreliable, show only the step's objects for hand tasks, or reconsider the
+  optional hand locator (S6).

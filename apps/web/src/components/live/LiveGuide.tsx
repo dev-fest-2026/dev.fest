@@ -23,7 +23,8 @@ import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { GuidanceLayer } from './guidance/GuidanceLayer';
-import { highlightsScene, type GridBox } from './guidance/scene';
+import { agrees, guidanceScene, placeScene, TARGET_ANCHOR } from './guidance/rules';
+import type { GridBox } from './guidance/scene';
 import { useAnchors } from './guidance/useAnchors';
 import { lookSettingsFor } from './observer';
 import { lookSettingsFromEnv } from './schedule';
@@ -128,18 +129,26 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   const captureAt = useRef(0);
   const observedAt = useRef(0);
   const tracker = useAnchors(videoRef, open && camera.ready);
-  const [anchored, setAnchored] = useState<{ result: ObservationResult; labels: Set<string> } | null>(null);
+  const [anchored, setAnchored] = useState<{ result: ObservationResult; labels: Set<string>; confirmed: boolean } | null>(null);
+  /** The last answer and whether its guide agreed with the one before (two looks on the same part). */
+  const guideHistory = useRef<{ result: ObservationResult; confirmed: boolean } | null>(null);
   // Each answer re-places the anchors on the parts it boxed, in the frame it analysed; a box with
   // nothing to follow stays untracked (shown only while the picture is unchanged).
   useEffect(() => {
-    if (!tracker || !observation) return;
-    tracker.clear();
-    const labels = new Set(
-      observation.highlights
-        .filter((h) => h.box2d.length === 4 && tracker.seed(h.label, h.box2d as GridBox, observedAt.current))
-        .map((h) => h.label),
-    );
-    setAnchored({ result: observation, labels });
+    if (!observation) return;
+    let confirmed = guideHistory.current?.result === observation && guideHistory.current.confirmed;
+    if (guideHistory.current?.result !== observation) {
+      const before = guideHistory.current?.result.stepId === observation.stepId ? guideHistory.current.result.guide : null;
+      confirmed = agrees(before, observation.guide);
+      guideHistory.current = { result: observation, confirmed };
+    }
+    const labels = new Set<string>();
+    if (tracker) {
+      tracker.clear();
+      for (const h of observation.highlights) if (tracker.seed(h.label, h.box2d as GridBox, observedAt.current)) labels.add(h.label);
+      if (observation.guide && tracker.seed(TARGET_ANCHOR, observation.guide.box2d, observedAt.current)) labels.add(TARGET_ANCHOR);
+    }
+    setAnchored({ result: observation, labels, confirmed });
   }, [tracker, observation]);
 
   // The heartbeat runs while the camera is open; it is stopped (late answers dropped) when it closes.
@@ -262,13 +271,12 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
 
   const track = camera.stream?.getVideoTracks()[0];
   const mirrored = track?.getSettings().facingMode !== 'environment';
-  const labels = anchored?.result === observation ? anchored.labels : null;
+  const placed = anchored?.result === observation ? anchored : null;
   const scene = useMemo(() => {
     if (!observation || checking) return [];
-    const all = highlightsScene(observation.highlights, 'guide', (label) => labels?.has(label) ?? false);
-    // A tracked box follows its part; an untracked one is shown only while the picture still matches the analysed frame.
-    return sceneMatches ? all : all.filter((p) => p.kind !== 'badge' && p.anchor);
-  }, [observation, checking, sceneMatches, labels]);
+    // A tracked graphic follows its part; an untracked one is shown only while the picture still matches the analysed frame.
+    return placeScene(guidanceScene(observation, placed?.confirmed ?? false), (a) => placed?.labels.has(a) ?? false, sceneMatches);
+  }, [observation, checking, sceneMatches, placed]);
   const manual = step.manualChecks.map((text, i) => ({ id: `m${i + 1}`, text }));
   const used = usage.data;
 

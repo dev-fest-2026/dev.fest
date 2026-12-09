@@ -67,6 +67,7 @@ it('replays the clip', async () => {
         mistake: null,
         observedState: 'hand',
         change: null,
+        guide: null,
         memory: { stepId: req.stepId, observations: looks.length, lastState: 'hand', lastCriteria: {}, streak: null },
       };
       return new Promise((res) => setTimeout(() => res(result), answerMs));
