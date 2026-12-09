@@ -1,0 +1,9 @@
+{
+  "hosting": {
+    "public": "deploy/hosting",
+    "rewrites": [
+      { "source": "/api/**", "run": { "serviceId": "guidelens-api", "region": "asia-south1" } },
+      { "source": "**", "run": { "serviceId": "guidelens-web", "region": "asia-south1" } }
+    ]
+  }
+}

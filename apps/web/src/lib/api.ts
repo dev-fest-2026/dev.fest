@@ -1,10 +1,11 @@
 /** Base URL of the API, e.g. http://localhost:4000/api (inlined at build time). */
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
-const API_ORIGIN = new URL(API_URL).origin;
+/** Empty when the API is on this site (NEXT_PUBLIC_API_URL=/api, behind Firebase Hosting). */
+const API_ORIGIN = API_URL.startsWith('/') ? '' : new URL(API_URL).origin;
 
-/** An API path such as `/api/media/<id>/content` as an absolute URL (for <img>/<video>). */
+/** An API path such as `/api/media/<id>/content` as a URL for <img>/<video> (relative on the same site). */
 export function apiUrl(path: string): string {
-  return new URL(path, API_ORIGIN).toString();
+  return API_ORIGIN ? new URL(path, API_ORIGIN).toString() : path;
 }
 
 /** A non-2xx answer from the API. `body` is the parsed JSON error, when there was one. */
