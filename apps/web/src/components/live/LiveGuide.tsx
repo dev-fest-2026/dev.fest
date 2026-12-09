@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import CenterFocusStrong from '@mui/icons-material/CenterFocusStrong';
 import TaskAlt from '@mui/icons-material/TaskAlt';
@@ -22,7 +22,8 @@ import { measureQuality } from '../camera/quality';
 import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
-import { overlayBoxes } from './overlay';
+import { GuidanceLayer } from './guidance/GuidanceLayer';
+import { highlightsScene } from './guidance/scene';
 import { lookSettingsFor } from './observer';
 import { lookSettingsFromEnv } from './schedule';
 import { useObserver } from './useObserver';
@@ -31,7 +32,7 @@ import type { VoiceControl } from './useVoice';
 /**
  * Live guidance for the current step. The heartbeat (heartbeat.ts, schedule.ts) decides when to
  * look; the voice (voice.ts) says what is already on screen; boxes are drawn only while the picture
- * still matches the analysed frame (overlay.ts). Directional guidance comes from the approved
+ * still matches the analysed frame (guidance/). Directional guidance comes from the approved
  * workflow text; no model call is made to repeat it. Observation is advisory: only "Check my step"
  * approves.
  */
@@ -241,7 +242,8 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
 
   const track = camera.stream?.getVideoTracks()[0];
   const mirrored = track?.getSettings().facingMode !== 'environment';
-  const boxes = observation && sceneMatches && !checking ? overlayBoxes(observation.highlights, mirrored) : [];
+  const highlights = observation && sceneMatches && !checking ? observation.highlights : null;
+  const scene = useMemo(() => (highlights ? highlightsScene(highlights) : []), [highlights]);
   const manual = step.manualChecks.map((text, i) => ({ id: `m${i + 1}`, text }));
   const used = usage.data;
 
@@ -310,30 +312,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
           <Box sx={{ position: 'relative', width: '100%', maxWidth: 640, mx: 'auto' }}>
             {/* Only the picture is mirrored (front camera); boxes are placed for it and labels stay readable. */}
             <Box component="video" ref={videoRef} muted playsInline autoPlay aria-label="Camera view" sx={{ display: 'block', width: '100%', borderRadius: 1, bgcolor: 'common.black', transform: mirrored ? 'scaleX(-1)' : undefined }} />
-            {boxes.map((b, i) => (
-              <Box
-                key={i}
-                aria-hidden
-                sx={{
-                  position: 'absolute',
-                  top: `${b.top}%`,
-                  left: `${b.left}%`,
-                  width: `${b.width}%`,
-                  height: `${b.height}%`,
-                  border: 2,
-                  borderColor: 'success.light',
-                  borderRadius: 1,
-                  pointerEvents: 'none',
-                }}
-              >
-                <Typography
-                  variant="caption"
-                  sx={{ position: 'absolute', top: 0, left: 0, transform: 'translateY(-100%)', px: 0.5, borderRadius: 0.5, bgcolor: 'success.light', color: 'common.black', whiteSpace: 'nowrap' }}
-                >
-                  {b.label}
-                </Typography>
-              </Box>
-            ))}
+            <GuidanceLayer scene={scene} mirrored={mirrored} />
             {!camera.ready && (
               <CircularProgress aria-label="Opening camera" sx={{ position: 'absolute', top: '45%', left: '45%' }} />
             )}

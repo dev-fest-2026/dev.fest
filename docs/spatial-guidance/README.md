@@ -180,3 +180,24 @@ to the wrist.
   interface if Phase 3 shows the generic tracker cannot keep a marker on a finger.
 - Demo implication: perform the finger task with the hand clear of the face; both methods are
   right on clear views.
+
+## 10. Phase 2: drawing layer (built 2026-12-09)
+
+`apps/web/src/components/live/guidance/`. Replaces `overlay.ts` (DOM boxes). No AI, no state.
+
+| File | Role |
+|---|---|
+| `scene.ts` | The vocabulary: `region` (box), `marker` (point), `arrow` (from → to), `rotate` (point, radius, direction), `badge` (status line); tones `guide` / `wrong` / `success` / `caution`. Coordinates = Gemini's 0–1000 grid of the unmirrored frame. `highlightsScene()` turns today's perception highlights into regions. |
+| `layout.ts` | Grid → pixels; mirroring flips x and rotation direction; clamps to the frame; drops malformed coordinates; keeps labels inside the view. |
+| `draw.ts` | Canvas 2D drawing; dark halo under every stroke for contrast; sizes scale with the preview width. |
+| `GuidanceLayer.tsx` | Canvas over the preview; follows size and pixel density; redraws when the scene changes. |
+| `app/dev/guidance` | Dev-only preview of each situation (instruction, rotate, correction, success, uncertain, edges) over any local picture. 404 in production. |
+
+The task page now draws its existing highlights through this layer, under the same rule as before
+(only while the picture matches the analysed frame, never during a check). Perception, decision,
+verification and progression are unchanged. Paths and ghost shapes are left for Phase 6. Label
+wording (e.g. "clockwise" in a mirrored view) is the guidance rules' job (Phase 4), not the renderer's.
+
+**Checked:** 8 unit tests (mapping, mirroring, clamping, invalid input, label placement, every
+primitive drawn in its tone), type-check, lint, and every sample viewed in the browser, mirrored and
+not. **Not checked:** the task page with a real camera (the drawing input there is unchanged).

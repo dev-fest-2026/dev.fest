@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { drawScene, TONE_COLOR, type Ctx } from './draw';
+import { boxPx, isDrawable, labelPos, toPx, turnsClockwise } from './layout';
+import { highlightsScene, type Scene } from './scene';
+
+const view = { width: 640, height: 480, mirrored: false };
+const mirror = { ...view, mirrored: true };
+
+/** Records every call and property write; measureText assumes 7 px per character. */
+function fakeCtx() {
+  const calls: { op: string; args: unknown[] }[] = [];
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (_t, op: string) =>
+      op === 'measureText'
+        ? (text: string) => ({ width: text.length * 7 })
+        : (...args: unknown[]) => void calls.push({ op, args }),
+    set: (_t, op: string, value) => (calls.push({ op: `${op}=`, args: [value] }), true),
+  });
+  return { ctx: ctx as unknown as Ctx, calls };
+}
+
+describe('layout', () => {
+  it('maps grid points to pixels and flips x when mirrored', () => {
+    expect(toPx([500, 250], view)).toEqual({ x: 160, y: 240 });
+    expect(toPx([500, 250], mirror)).toEqual({ x: 480, y: 240 });
+  });
+
+  it('maps boxes, clamps them to the frame and drops empty ones', () => {
+    expect(boxPx([100, 200, 500, 300], view)).toEqual({ x: 128, y: 48, w: 64, h: 192 });
+    expect(boxPx([100, 200, 500, 300], mirror)).toMatchObject({ x: 448, w: 64 });
+    expect(boxPx([-50, 900, 400, 1200], view)).toMatchObject({ x: 576, y: 0, w: 64 });
+    expect(boxPx([300, 300, 300, 400], view)).toBeNull();
+  });
+
+  it('rejects malformed coordinates instead of drawing them somewhere wrong', () => {
+    expect(isDrawable({ kind: 'marker', at: [NaN, 3], tone: 'guide' })).toBe(false);
+    expect(isDrawable({ kind: 'region', box: [1, 2, 3] as never, tone: 'guide' })).toBe(false);
+    expect(isDrawable({ kind: 'rotate', at: [5, 5], radius: 0, clockwise: true, tone: 'guide' })).toBe(false);
+    expect(isDrawable({ kind: 'arrow', from: [1, 1], to: [2, 2], tone: 'wrong' })).toBe(true);
+  });
+
+  it('turns a rotation the other way in a mirrored preview', () => {
+    expect(turnsClockwise(true, view)).toBe(true);
+    expect(turnsClockwise(true, mirror)).toBe(false);
+  });
+
+  it('keeps labels inside the view: above the anchor, below it near the top edge', () => {
+    expect(labelPos({ x: 320, y: 200 }, 100, 20, 4, view)).toEqual({ x: 270, y: 176 });
+    expect(labelPos({ x: 5, y: 10 }, 100, 20, 4, view)).toEqual({ x: 0, y: 14 });
+    expect(labelPos({ x: 635, y: 200 }, 100, 20, 4, view).x).toBe(540);
+  });
+});
+
+describe('drawScene', () => {
+  it('turns perception highlights into labelled guide regions', () => {
+    expect(highlightsScene([{ label: 'panel', box2d: [1, 2, 3, 4] }, { label: 'bad', box2d: [1] }])).toEqual([
+      { kind: 'region', box: [1, 2, 3, 4], tone: 'guide', label: 'panel' },
+    ]);
+  });
+
+  it('draws every primitive kind in its tone, with labels, and skips invalid ones', () => {
+    const scene: Scene = [
+      { kind: 'region', box: [100, 100, 400, 400], tone: 'guide', label: 'bracket' },
+      { kind: 'marker', at: [300, 300], tone: 'wrong', label: 'this one' },
+      { kind: 'arrow', from: [600, 500], to: [300, 500], tone: 'guide' },
+      { kind: 'rotate', at: [500, 800], radius: 60, clockwise: true, tone: 'guide' },
+      { kind: 'badge', text: 'Step done', tone: 'success' },
+      { kind: 'marker', at: [Infinity, 0], tone: 'caution', label: 'never' },
+    ];
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, scene, view);
+    const texts = calls.filter((c) => c.op === 'fillText').map((c) => c.args[0]);
+    expect(texts).toEqual(['bracket', 'this one', 'Step done']);
+    const colors = new Set(calls.filter((c) => c.op === 'strokeStyle=' || c.op === 'fillStyle=').map((c) => c.args[0]));
+    for (const tone of ['guide', 'wrong', 'success'] as const) expect(colors).toContain(TONE_COLOR[tone]);
+    expect(colors).not.toContain(TONE_COLOR.caution);
+    expect(calls[0]).toEqual({ op: 'clearRect', args: [0, 0, 640, 480] });
+  });
+
+  it('an empty scene only clears the canvas', () => {
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, [], view);
+    expect(calls).toEqual([{ op: 'clearRect', args: [0, 0, 640, 480] }]);
+  });
+});

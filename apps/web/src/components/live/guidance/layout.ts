@@ -1,0 +1,61 @@
+/**
+ * Grid → preview pixels. The canvas covers the whole preview (the video keeps its aspect ratio, so
+ * the 0–1000 grid spans the canvas exactly). A front-camera preview is mirrored, so x is flipped
+ * here and the canvas itself is never mirrored: labels stay readable. A rotation seen in a mirror
+ * turns the other way, so its direction flips too.
+ */
+import type { GridBox, GridPoint, Primitive } from './scene';
+
+export interface View {
+  width: number;
+  height: number;
+  mirrored: boolean;
+}
+export interface Px {
+  x: number;
+  y: number;
+}
+
+const clamp = (v: number) => Math.min(1000, Math.max(0, v));
+
+export function toPx([y, x]: GridPoint, view: View): Px {
+  const gx = clamp(x);
+  return { x: ((view.mirrored ? 1000 - gx : gx) / 1000) * view.width, y: (clamp(y) / 1000) * view.height };
+}
+
+/** Pixel rectangle of a grid box, or null when it is empty after clamping to the frame. */
+export function boxPx(box: GridBox, view: View): { x: number; y: number; w: number; h: number } | null {
+  const [y0, x0, y1, x1] = box.map(clamp) as GridBox;
+  if (y1 <= y0 || x1 <= x0) return null;
+  const a = toPx([y0, x0], view);
+  const b = toPx([y1, x1], view);
+  return { x: Math.min(a.x, b.x), y: a.y, w: Math.abs(b.x - a.x), h: b.y - a.y };
+}
+
+/** A primitive with a non-finite or malformed coordinate is dropped rather than drawn somewhere wrong. */
+export function isDrawable(p: Primitive): boolean {
+  const ok = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+  const pt = (v: GridPoint) => Array.isArray(v) && v.length === 2 && v.every(ok);
+  switch (p.kind) {
+    case 'region':
+      return Array.isArray(p.box) && p.box.length === 4 && p.box.every(ok);
+    case 'marker':
+      return pt(p.at);
+    case 'arrow':
+      return pt(p.from) && pt(p.to);
+    case 'rotate':
+      return pt(p.at) && ok(p.radius) && p.radius > 0;
+    case 'badge':
+      return p.text.trim().length > 0;
+  }
+}
+
+export const turnsClockwise = (clockwise: boolean, view: View) => (view.mirrored ? !clockwise : clockwise);
+
+/** Top-left of a label box of size w×h next to an anchor: above it, flipped below near the top, kept inside the view. */
+export function labelPos(anchor: Px, w: number, h: number, gap: number, view: View): Px {
+  const x = Math.min(Math.max(anchor.x - w / 2, 0), Math.max(view.width - w, 0));
+  const above = anchor.y - gap - h;
+  const y = above >= 0 ? above : Math.min(anchor.y + gap, Math.max(view.height - h, 0));
+  return { x, y };
+}
