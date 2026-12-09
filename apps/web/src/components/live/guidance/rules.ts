@@ -7,16 +7,20 @@
  *   step's objects as before.
  * - Ready: the objects in green and "press Check my step". Approval stays with /verify.
  * - Unsure: no spatial graphics, only what to show the camera.
- * - Mistake: the objects as before (pointing at the wrong part is Phase 5).
+ * - Mistake (already confirmed by decide()): the wrong part in red with the movement that fixes it;
+ *   the objects as before when the mistake has no location. Once corrected, the phase changes and
+ *   the red graphics go with it.
  */
-import type { GuideMotion, ObservationResult } from '@guidelens/shared';
+import type { GuideMotion, ObservationResult, SpatialPart } from '@guidelens/shared';
 import type { GridPoint, Primitive, Scene } from './scene';
 import { highlightsScene } from './scene';
 
-export type Guide = NonNullable<ObservationResult['guide']>;
+export type Guide = SpatialPart;
 
 /** The anchor id of the guide's target part (highlight anchors use the object label). */
 export const TARGET_ANCHOR = 'guide:target';
+/** The anchor id of a mistake's wrong part. */
+export const MISTAKE_ANCHOR = 'mistake:part';
 /** Two looks agree on the part when they name it alike and point within this distance (0–1000 grid). */
 export const AGREE_DISTANCE = 150;
 
@@ -39,19 +43,20 @@ export function agrees(a: Guide | null | undefined, b: Guide | null | undefined)
   return same && Math.hypot(a.point[0] - b.point[0], a.point[1] - b.point[1]) <= AGREE_DISTANCE;
 }
 
-function guidePrimitives(g: Guide): Primitive[] {
+/** A part and its movement, in one tone, tied to one anchor: used for the next action and for a fix. */
+function partPrimitives(g: SpatialPart, tone: Primitive['tone'], anchor: string): Primitive[] {
   const [y0, x0, y1, x1] = g.box2d;
   const verb = VERB[g.motion];
   const label = verb ? `${g.target}: ${verb}` : g.target;
-  const out: Primitive[] = [{ kind: 'region', box: g.box2d, tone: 'guide', label, anchor: TARGET_ANCHOR }];
+  const out: Primitive[] = [{ kind: 'region', box: g.box2d, tone, label, anchor }];
   // Without a goal, raise/lower still have an obvious direction: about one box height up or down.
   const goal: GridPoint | null =
     g.goal ?? (g.motion === 'RAISE' ? [g.point[0] - (y1 - y0), g.point[1]] : g.motion === 'LOWER' ? [g.point[0] + (y1 - y0), g.point[1]] : null);
-  if (LINEAR.includes(g.motion) && goal) out.push({ kind: 'arrow', from: g.point, to: goal, tone: 'guide', anchor: TARGET_ANCHOR });
+  if (LINEAR.includes(g.motion) && goal) out.push({ kind: 'arrow', from: g.point, to: goal, tone, anchor });
   else if (g.motion === 'ROTATE_CW' || g.motion === 'ROTATE_CCW') {
     const radius = Math.min(120, Math.max(25, (x1 - x0) / 2));
-    out.push({ kind: 'rotate', at: g.point, radius, clockwise: g.motion === 'ROTATE_CW', tone: 'guide', anchor: TARGET_ANCHOR });
-  } else if (g.motion === 'PRESS') out.push({ kind: 'marker', at: g.point, tone: 'guide', anchor: TARGET_ANCHOR });
+    out.push({ kind: 'rotate', at: g.point, radius, clockwise: g.motion === 'ROTATE_CW', tone, anchor });
+  } else if (g.motion === 'PRESS') out.push({ kind: 'marker', at: g.point, tone, anchor });
   return out;
 }
 
@@ -64,9 +69,9 @@ export function guidanceScene(obs: ObservationResult, guideConfirmed: boolean): 
     case 'UNCERTAIN':
       return [{ kind: 'badge', text: obs.message ?? 'Show the work area clearly to the camera', tone: 'caution' }];
     case 'MISTAKE':
-      return objects('guide');
+      return obs.mistake?.where ? partPrimitives(obs.mistake.where, 'wrong', MISTAKE_ANCHOR) : objects('guide');
     default:
-      return obs.guide && guideConfirmed ? guidePrimitives(obs.guide) : objects('guide');
+      return obs.guide && guideConfirmed ? partPrimitives(obs.guide, 'guide', TARGET_ANCHOR) : objects('guide');
   }
 }
 

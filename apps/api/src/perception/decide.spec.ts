@@ -321,3 +321,24 @@ describe('decide: guide must sit on one of the step objects', () => {
     expect(run([frame({ objects: hand, guide: { ...onFace, box2d: [500, 300, 600, 400], point: [550, 350] } })])[0]!.guide).not.toBeNull();
   });
 });
+
+describe('decide: mistake location (advisory)', () => {
+  const where = { target: 'middle finger', point: [300, 500], box2d: [200, 450, 450, 550], motion: 'LOWER' as const, goal: [500, 500] };
+  const wrong = { ...premature, where };
+
+  it('is given only once the mistake is confirmed, on the wrong part, with the fix', () => {
+    const [first, second] = run([frame({ mistake: wrong }), frame({ mistake: wrong })]);
+    expect(first!.mistake).toBeNull(); // still being confirmed
+    expect(second!.phase).toBe('MISTAKE');
+    expect(second!.mistake!.where).toEqual({ target: 'middle finger', box2d: [200, 450, 450, 550], point: [300, 500], motion: 'LOWER', goal: [500, 500] });
+    expect(second!.guide).toBeNull();
+  });
+
+  it('is null when it cannot be drawn or lies off the step objects', () => {
+    const off = { ...wrong, where: { ...where, box2d: [0, 900, 50, 1000], point: [20, 950] } };
+    expect(run([frame({ mistake: off }), frame({ mistake: off })])[1]!.mistake!.where).toBeNull();
+    const none = { ...premature, where: null };
+    expect(run([frame({ mistake: none }), frame({ mistake: none })])[1]!.mistake!.where).toBeNull();
+    expect(run([frame({ mistake: premature }), frame({ mistake: premature })])[1]!.mistake!.where).toBeNull();
+  });
+});

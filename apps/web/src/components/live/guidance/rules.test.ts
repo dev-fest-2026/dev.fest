@@ -1,6 +1,6 @@
 import type { ObservationResult } from '@guidelens/shared';
 import { describe, expect, it } from 'vitest';
-import { agrees, guidanceScene, placeScene, TARGET_ANCHOR, type Guide } from './rules';
+import { agrees, guidanceScene, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR, type Guide } from './rules';
 
 const guide: Guide = { target: 'Left panel', box2d: [200, 100, 600, 300], point: [400, 200], motion: 'MOVE', goal: [400, 600] };
 const obs = (over: Partial<ObservationResult> = {}): ObservationResult => ({
@@ -54,5 +54,26 @@ describe('guidance rules', () => {
     expect(kinds(placeScene(scene, () => false, false))).toEqual(['badge']);
     const still = placeScene(scene, () => false, true);
     expect(still.every((p) => p.kind === 'badge' || !p.anchor)).toBe(true);
+  });
+});
+
+describe('visual correction', () => {
+  const where: Guide = { target: 'Middle screw', box2d: [300, 500, 400, 600], point: [350, 550], motion: 'ROTATE_CCW', goal: null };
+  const mistake = { kind: 'UNEXPECTED' as const, mistakeId: null, evidence: 'over-tightened', where };
+
+  it('a confirmed mistake shows the wrong part in red with its fix, tied to its own anchor', () => {
+    const scene = guidanceScene(obs({ phase: 'MISTAKE', mistake, guide: null }), false);
+    expect(kinds(scene)).toEqual(['region', 'rotate']);
+    expect(scene.every((p) => p.tone === 'wrong' && p.kind !== 'badge' && p.anchor === MISTAKE_ANCHOR)).toBe(true);
+    expect(scene[0]).toMatchObject({ label: 'Middle screw: turn anticlockwise' });
+  });
+
+  it('without a location, the objects as before; once corrected, the red graphics are gone', () => {
+    expect(guidanceScene(obs({ phase: 'MISTAKE', mistake: { ...mistake, where: null }, guide: null }), false)).toEqual([
+      { kind: 'region', box: [100, 100, 700, 400], tone: 'guide', label: 'panel', anchor: 'panel' },
+    ]);
+    const after = guidanceScene(obs({ phase: 'IN_PROGRESS', mistake: null }), true);
+    expect(after.some((p) => p.tone === 'wrong')).toBe(false);
+    expect(after[0]).toMatchObject({ anchor: TARGET_ANCHOR });
   });
 });

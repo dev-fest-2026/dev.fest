@@ -34,6 +34,30 @@ export const GUIDE_MOTIONS = [
 ] as const;
 export type GuideMotion = (typeof GUIDE_MOTIONS)[number];
 
+/** A part on screen and the movement it needs (model answer side). */
+const spatialPartModelSchema = z.object({
+  target: z
+    .string()
+    .describe(
+      "The part, named as it looks (e.g. 'index finger', 'left side panel').",
+    ),
+  point: z
+    .array(z.number())
+    .nullable()
+    .describe("[y, x] 0-1000 on the part itself, not a box corner."),
+  box2d: z
+    .array(z.number())
+    .nullable()
+    .describe("[ymin, xmin, ymax, xmax] 0-1000, tight around this part only, not its neighbours."),
+  motion: z.enum(GUIDE_MOTIONS).describe("The movement the part needs."),
+  goal: z
+    .array(z.number())
+    .nullable()
+    .describe(
+      "[y, x] 0-1000 where the part's point should end up (RAISE, LOWER, MOVE, PUSH, PULL); otherwise null.",
+    ),
+});
+
 /** Gemini's answer for one frame (Gemini JSON-Schema subset). The server validates it (decide.ts). */
 export const perceptionModelSchema = z.object({
   visibility: z
@@ -99,6 +123,12 @@ export const perceptionModelSchema = z.object({
       evidence: z.string().describe("What is visible that proves the mistake."),
       certainty: z.enum(["CLEAR", "POSSIBLE"]),
       correction: z.string().describe("One short instruction that fixes it."),
+      where: spatialPartModelSchema
+        .nullable()
+        .optional()
+        .describe(
+          "The part that is wrong and the movement that fixes it, for a red marker on screen. null if you cannot locate it.",
+        ),
     })
     .nullable()
     .describe(
@@ -108,29 +138,7 @@ export const perceptionModelSchema = z.object({
     .string()
     .nullable()
     .describe("If the view is not good enough: what to show. Otherwise null."),
-  guide: z
-    .object({
-      target: z
-        .string()
-        .describe(
-          "The one part the person must act on now for this step, named as it looks (e.g. 'index finger', 'left side panel').",
-        ),
-      point: z
-        .array(z.number())
-        .nullable()
-        .describe("[y, x] 0-1000 on the target part itself, not a box corner."),
-      box2d: z
-        .array(z.number())
-        .nullable()
-        .describe("[ymin, xmin, ymax, xmax] 0-1000, tight around the target part only, not its neighbours."),
-      motion: z.enum(GUIDE_MOTIONS).describe("The movement the target needs."),
-      goal: z
-        .array(z.number())
-        .nullable()
-        .describe(
-          "[y, x] 0-1000 where the target's point should end up (RAISE, LOWER, MOVE, PUSH, PULL); otherwise null.",
-        ),
-    })
+  guide: spatialPartModelSchema
     .nullable()
     .optional()
     .describe(
@@ -162,6 +170,16 @@ export const stepMemorySchema = z.object({
 });
 export type StepMemory = z.infer<typeof stepMemorySchema>;
 
+/** A located part and the movement it needs, as kept by decide() (always drawable). */
+export const spatialPartSchema = z.object({
+  target: z.string(),
+  box2d: box2dSchema,
+  point: z.tuple([z.number(), z.number()]),
+  motion: z.enum(GUIDE_MOTIONS),
+  goal: z.tuple([z.number(), z.number()]).nullable(),
+});
+export type SpatialPart = z.infer<typeof spatialPartSchema>;
+
 export const observationResultSchema = z.object({
   stepId: z.string(),
   phase: z.enum(OBSERVATION_PHASES),
@@ -173,6 +191,8 @@ export const observationResultSchema = z.object({
       kind: z.enum(MISTAKE_KINDS),
       mistakeId: z.string().nullable(),
       evidence: z.string(),
+      /** The wrong part and the movement that fixes it (advisory, for a red marker), or null. */
+      where: spatialPartSchema.nullable(),
     })
     .nullable(),
   observedState: z.string(),
@@ -182,15 +202,7 @@ export const observationResultSchema = z.object({
    * Where and how to act next (spatial guidance, advisory): only while the step is not started or in
    * progress, with a valid box on the target part. Drawing it never approves or advances anything.
    */
-  guide: z
-    .object({
-      target: z.string(),
-      box2d: box2dSchema,
-      point: z.tuple([z.number(), z.number()]),
-      motion: z.enum(GUIDE_MOTIONS),
-      goal: z.tuple([z.number(), z.number()]).nullable(),
-    })
-    .nullable(),
+  guide: spatialPartSchema.nullable(),
   memory: stepMemorySchema,
 });
 export type ObservationResult = z.infer<typeof observationResultSchema>;

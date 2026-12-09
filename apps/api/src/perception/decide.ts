@@ -3,6 +3,7 @@ import type {
   ObservationPhase,
   ObservationResult,
   PerceptionModelOutput,
+  SpatialPart,
   StepMemory,
 } from '@guidelens/shared';
 import type { VisionStep } from '../vision/vision-input.js';
@@ -41,12 +42,12 @@ function validPoint(p: number[] | null | undefined): Point | null {
 }
 
 /**
- * Spatial guidance for the next action, kept only when it can be drawn: a named target with a valid
+ * A located part (the guide's target, or a mistake's wrong part), kept only when it can be drawn: a named target with a valid
  * box (the point defaults to the box centre, a point outside the box is not trusted). The part acted
  * on belongs to one of the step's objects, so its centre must lie inside one of their boxes (10 %
  * margin): a "finger" placed on a face, or a part on the wrong object, is dropped.
  */
-function usableGuide(raw: PerceptionModelOutput['guide'], objects: { box2d: Box }[]): ObservationResult['guide'] {
+function usablePart(raw: PerceptionModelOutput['guide'], objects: { box2d: Box }[]): SpatialPart | null {
   const box = raw && raw.target.trim() ? validBox(raw.box2d) : null;
   if (!raw || !box) return null;
   const cy = (box[0] + box[2]) / 2;
@@ -202,12 +203,14 @@ export function decide(
               kind: mistake.kind,
               mistakeId: mistake.mistakeId,
               evidence: mistake.evidence,
+              // Located only for a model-reported mistake (a violated criterion has no place).
+              where: usablePart(raw.mistake?.where, highlights),
             }
           : null,
       observedState: raw.observedState.trim(),
       change,
       // Only while the person still has to act; never while a mistake or readiness is being confirmed.
-      guide: candidate === 'NOT_STARTED' || candidate === 'IN_PROGRESS' ? usableGuide(raw.guide, highlights) : null,
+      guide: candidate === 'NOT_STARTED' || candidate === 'IN_PROGRESS' ? usablePart(raw.guide, highlights) : null,
       memory: {
         stepId: step.id,
         observations: (previous?.observations ?? 0) + 1,

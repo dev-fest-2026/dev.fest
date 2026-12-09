@@ -23,7 +23,7 @@ import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { GuidanceLayer } from './guidance/GuidanceLayer';
-import { agrees, guidanceScene, placeScene, TARGET_ANCHOR } from './guidance/rules';
+import { agrees, guidanceScene, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR } from './guidance/rules';
 import type { GridBox } from './guidance/scene';
 import { useAnchors } from './guidance/useAnchors';
 import { lookSettingsFor } from './observer';
@@ -147,6 +147,8 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       tracker.clear();
       for (const h of observation.highlights) if (tracker.seed(h.label, h.box2d as GridBox, observedAt.current)) labels.add(h.label);
       if (observation.guide && tracker.seed(TARGET_ANCHOR, observation.guide.box2d, observedAt.current)) labels.add(TARGET_ANCHOR);
+      const wrong = observation.mistake?.where;
+      if (wrong && tracker.seed(MISTAKE_ANCHOR, wrong.box2d, observedAt.current)) labels.add(MISTAKE_ANCHOR);
     }
     setAnchored({ result: observation, labels, confirmed });
   }, [tracker, observation]);

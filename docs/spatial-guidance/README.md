@@ -282,3 +282,29 @@ the cases seen, but a wrong box that Live repeats on a large hand box would stil
 - Run it on a real assembly task.
 - If fingers stay unreliable, show only the step's objects for hand tasks, or reconsider the
   optional hand locator (S6).
+
+## 13. Phase 5: visual correction (built 2026-12-09)
+
+**Contract.** The model's `mistake` gains an optional `where` in the same format as `guide` (wrong
+part, point, box, the fixing motion, goal); both now share one schema (`spatialPartModelSchema` /
+`spatialPartSchema`). Prompt `observe-v5`.
+
+**Server.** `ObservationResult.mistake.where` is set only on a confirmed MISTAKE (decide()'s existing
+streak), only for a model-reported mistake (a violated criterion has no place), and with the same
+drawable/on-object checks as the guide.
+
+**Client.** MISTAKE: the wrong part in red with the fixing movement (arrow, rotation or press), tied
+to its own tracked anchor; without a location, the objects as before. When the mistake is corrected
+the phase changes and the red graphics disappear with it (Scenario E needs no extra rule); the
+guide for the step returns once two looks agree again.
+
+**Checked with real Gemini Live (recorded frames, app instruction and tool):**
+
+| Case | Result |
+|---|---|
+| Fingers: "raise only the index finger", middle finger also up (Scenario D) | Confirmed on the 2nd look as KNOWN; red box on the middle finger (correct finger), arrow down ("lower"). Same box repeated on later looks while the hand stayed still. |
+| Desk: "mug left of the container", mug right of the bottle (listed mistake) | Confirmed on the 2nd look; red box on the mug ("move", no goal, so no arrow). Correct. |
+| Desk: "kettle 30 cm from the bottle" | No mistake: Live judged the distance as already enough (plausible from the picture). |
+
+Flash Lite (the default observer) is still unchecked for Phases 4–5: its daily free quota was
+exhausted at the time.
