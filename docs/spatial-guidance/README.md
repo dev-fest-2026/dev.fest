@@ -538,10 +538,13 @@ soon as "Looks done" was shown. Parts go on the board from about 35 s (chip) to 
 | 2 | placement state in the part report | Step 1 approved (Looks done 76 s, approved 85 s) but a false mistake ("back in the tray", taken from the previous observation) reset it twice: ~40 s late |
 | 3 | judge without the previous observation | Step 1 approved 8.5 s after the chip went on (verify rejected an early "looks done" from the intro's finished board, then approved). Step 2: Live saw the resonator on the board; Flash Lite never did (a few pixels), so "looks done" was never confirmed |
 | 4 | looks during speech, check fallback | not measured: Flash Lite's daily quota ran out (every call 429) |
+| 5 | same, new API key | 2 steps approved in the 2 min video. Step 1: chip on ~35 s, Live ready 38.6 s, Flash Lite confirmed 54.8 s ("Looks done", ~20 s after), approved 61.6 s. Step 2 (resonator already on): Live saw it, Flash Lite did not; a Flash Lite check failed (Gemini 503), Live answered, "Looks done" 106.6 s, verify (Flash, 1280 px) approved 114.6 s |
 
 Measured delays: Live report 2.1-3.2 s + judge 1.6-2.9 s (0 when cached); Flash Lite look (two calls)
 3-12 s, typically 5 s; verify (Flash) 6-10 s; looks paused 5-11 s while a step instruction was read out
-(fixed in 5ffe1d2, not yet measured).
+(fixed in 5ffe1d2; run 5: no look waited for speech). Gemini returned 503 on 6 of ~25 Flash
+Lite calls in run 5; the check fallback kept guidance going. A guide with no movement ("parts tray
+NONE") is now dropped.
 
 **Findings:**
 - Chip-sized parts: recognised, placed and verified correctly, including rejecting a premature check.

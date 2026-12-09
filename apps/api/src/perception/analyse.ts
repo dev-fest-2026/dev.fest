@@ -201,6 +201,7 @@ export function mergeLook(seen: PartsReport, judged: JudgeModelOutput): Percepti
       where: where && { target: where.target, point: where.point, box2d: where.box2d, motion: where.motion, goal: null },
     },
     viewRequest: judged.viewRequest,
-    guide: place(judged.guide),
+    // A guide with no movement tells the person nothing to do (seen on the Arduino video: "parts tray NONE").
+    guide: judged.guide?.motion === 'NONE' ? null : place(judged.guide),
   };
 }

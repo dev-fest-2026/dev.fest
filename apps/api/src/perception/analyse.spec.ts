@@ -122,6 +122,10 @@ describe('merging the two stages', () => {
     expect(mergeLook(report, { ...judgement, mistake, partChecks: [{ part: 'thumb', status: 'TODO', motion: 'RAISE' }] }).mistake?.where).toBeNull();
   });
 
+  it('drops a guide with no movement', () => {
+    expect(mergeLook(report, { ...judgement, guide: { target: 'thumb', motion: 'NONE' } }).guide).toBeNull();
+  });
+
   it('describes objects when no parts are reported', () => {
     expect(describeParts({ ...report, parts: [] })).toBe('Hand present');
   });
