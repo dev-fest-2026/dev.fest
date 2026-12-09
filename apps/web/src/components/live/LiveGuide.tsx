@@ -23,7 +23,8 @@ import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { GuidanceLayer } from './guidance/GuidanceLayer';
-import { highlightsScene } from './guidance/scene';
+import { highlightsScene, type GridBox } from './guidance/scene';
+import { useAnchors } from './guidance/useAnchors';
 import { lookSettingsFor } from './observer';
 import { lookSettingsFromEnv } from './schedule';
 import { useObserver } from './useObserver';
@@ -123,6 +124,23 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   const heartbeat = useRef<Heartbeat | null>(null);
   const stepId = useRef(step.id);
   const adviceSaid = useRef<TaggedAdvice | null>(null);
+  /** performance.now() when the frame being analysed was captured, and of the last answer's frame (anchors.ts). */
+  const captureAt = useRef(0);
+  const observedAt = useRef(0);
+  const tracker = useAnchors(videoRef, open && camera.ready);
+  const [anchored, setAnchored] = useState<{ result: ObservationResult; labels: Set<string> } | null>(null);
+  // Each answer re-places the anchors on the parts it boxed, in the frame it analysed; a box with
+  // nothing to follow stays untracked (shown only while the picture is unchanged).
+  useEffect(() => {
+    if (!tracker || !observation) return;
+    tracker.clear();
+    const labels = new Set(
+      observation.highlights
+        .filter((h) => h.box2d.length === 4 && tracker.seed(h.label, h.box2d as GridBox, observedAt.current))
+        .map((h) => h.label),
+    );
+    setAnchored({ result: observation, labels });
+  }, [tracker, observation]);
 
   // The heartbeat runs while the camera is open; it is stopped (late answers dropped) when it closes.
   useEffect(() => {
@@ -141,6 +159,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         const quality = measureQuality(video, video.videoWidth, video.videoHeight);
         if (quality.tooDark) return { skipped: 'dark' };
         if (quality.blurry) return { skipped: 'blurry' };
+        captureAt.current = performance.now();
         const blob = await jpeg(video, 640, 0.75);
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
@@ -162,6 +181,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       onResult: (result) => {
         setHint(null);
         setSceneMatches(false); // the next sample says whether the picture still matches
+        observedAt.current = captureAt.current;
         setObservation(result);
         const before = adviceSaid.current?.stepId === result.stepId ? adviceSaid.current : null;
         const next = nextAdvice(before, result);
@@ -242,8 +262,13 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
 
   const track = camera.stream?.getVideoTracks()[0];
   const mirrored = track?.getSettings().facingMode !== 'environment';
-  const highlights = observation && sceneMatches && !checking ? observation.highlights : null;
-  const scene = useMemo(() => (highlights ? highlightsScene(highlights) : []), [highlights]);
+  const labels = anchored?.result === observation ? anchored.labels : null;
+  const scene = useMemo(() => {
+    if (!observation || checking) return [];
+    const all = highlightsScene(observation.highlights, 'guide', (label) => labels?.has(label) ?? false);
+    // A tracked box follows its part; an untracked one is shown only while the picture still matches the analysed frame.
+    return sceneMatches ? all : all.filter((p) => p.kind !== 'badge' && p.anchor);
+  }, [observation, checking, sceneMatches, labels]);
   const manual = step.manualChecks.map((text, i) => ({ id: `m${i + 1}`, text }));
   const used = usage.data;
 
@@ -312,7 +337,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
           <Box sx={{ position: 'relative', width: '100%', maxWidth: 640, mx: 'auto' }}>
             {/* Only the picture is mirrored (front camera); boxes are placed for it and labels stay readable. */}
             <Box component="video" ref={videoRef} muted playsInline autoPlay aria-label="Camera view" sx={{ display: 'block', width: '100%', borderRadius: 1, bgcolor: 'common.black', transform: mirrored ? 'scaleX(-1)' : undefined }} />
-            <GuidanceLayer scene={scene} mirrored={mirrored} />
+            <GuidanceLayer scene={scene} mirrored={mirrored} tracker={tracker} />
             {!camera.ready && (
               <CircularProgress aria-label="Opening camera" sx={{ position: 'absolute', top: '45%', left: '45%' }} />
             )}

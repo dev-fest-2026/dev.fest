@@ -201,3 +201,43 @@ wording (e.g. "clockwise" in a mirrored view) is the guidance rules' job (Phase 
 **Checked:** 8 unit tests (mapping, mirroring, clamping, invalid input, label placement, every
 primitive drawn in its tone), type-check, lint, and every sample viewed in the browser, mirrored and
 not. **Not checked:** the task page with a real camera (the drawing input there is unchanged).
+
+## 11. Phase 3: spatial anchors (built 2026-12-09)
+
+| File | Role |
+|---|---|
+| `guidance/flow.ts` | Point tracker from `claude/perception-signals-cbde5b`, unchanged (Shi–Tomasi points, pyramidal Lucas–Kanade, forward–backward check). |
+| `guidance/anchors.ts` | `AnchorTracker`: keeps 10 s of 160×120 grey samples; `seed(id, box, capturedAt)` starts on the frame Gemini analysed and catches up to now; each sample moves anchors by the median motion of their points (outliers dropped, scale from point spread); lost below 4 points or 30 % of the seeded ones, or when it leaves the picture. No local re-acquisition: the next answer re-seeds. |
+| `guidance/useAnchors.ts` | Samples the preview ~10×/s into the tracker. |
+| `layout.ts` `follow` / `resolveScene` | Any primitive with `anchor` moves and scales with its anchor's box, and is left out while the anchor is lost. |
+| `LiveGuide.tsx` | Notes `performance.now()` when the analysed frame is captured; each answer re-seeds one anchor per highlighted object. A tracked box follows its part; a box with nothing to follow keeps the old rule (shown only while the picture is unchanged). |
+
+**Measured offline** (recorded clips at ~7.5 samples/s, Gemini delay simulated as 2.5 s, anchors
+held 3 s; reference = MediaPipe landmarks for hands, Gemini Flash Lite boxes for objects; error =
+how far the anchor's movement differs from the reference's, % of frame width):
+
+| Case | Shown | Error median / p90 | Box left in place (today without tracking) |
+|---|---|---|---|
+| Hand, clip 2 (slow) | 95 % | 0.3 / 2.2 | 1.2 / 3.2 |
+| Thumb tip, clip 2 | 87 % | 0.3 / 1.0 | 1.1 / 4.2 |
+| Index tip, clip 2 | 63 % | 0.5 / 1.0 | 1.3 / 7.8 |
+| Hand, clip 1 (fast entry, 16 s) | 57 % | 0.7 / 3.6 | 24.5 / 26.0 |
+| Index tip, clip 1 | 0 % (always lost) | – | 28.8 / 30.3 |
+| Desk objects, moving camera, after 3 s | 100 % (0 lost of 126) | 0.4 / 1.5, overlap 0.95 | 0.8 / 3.6, overlap 0.91 |
+| Desk objects, after 6 s | 100 % (0 lost of 123) | 0.4 / 1.4, overlap 0.95 | 1.6 / 6.2, overlap 0.84 |
+
+Cost (Node): 1–1.5 ms per sample (p99 10 ms); catching up 2.5 s after an answer: 20–40 ms.
+
+**Reading:**
+- Rigid objects with a moving camera: anchors hold and stay accurate. This is the main use case
+  (assembly parts) and meets the Phase 3 target (error < 10 % of width).
+- Hands: accurate while shown, but a fingertip on a fast or bending finger is often lost, and is
+  then hidden rather than drawn in the wrong place (the safety rule). The finger demo will show
+  finger graphics mainly while the hand is fairly still: right before and after each action.
+- Points are never replenished, so an anchor fades after roughly 10–20 s of motion; every Gemini
+  answer re-seeds it.
+
+**Checked in the browser** (`/dev/guidance?video=…`, a recorded desk clip): drag a box, and the
+box, marker and arrow follow the kettle while the camera pans; confidence falls 0.90 → 0.40 and the
+graphics disappear when it is lost. **Not checked:** the task page with a live camera and real
+Gemini answers.

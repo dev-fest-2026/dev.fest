@@ -4,7 +4,8 @@
  * here and the canvas itself is never mirrored: labels stay readable. A rotation seen in a mirror
  * turns the other way, so its direction flips too.
  */
-import type { GridBox, GridPoint, Primitive } from './scene';
+import type { AnchorTracker } from './anchors';
+import type { GridBox, GridPoint, Primitive, Scene } from './scene';
 
 export interface View {
   width: number;
@@ -50,6 +51,29 @@ export function isDrawable(p: Primitive): boolean {
   }
 }
 
+/**
+ * Move a primitive placed against an anchor's seeded box (`origin`) to where that box is now: every
+ * point keeps its position relative to the box, and sizes scale with it.
+ */
+export function follow<P extends Exclude<Primitive, { kind: 'badge' }>>(p: P, origin: GridBox, now: GridBox): P {
+  const sy = (now[2] - now[0]) / Math.max(origin[2] - origin[0], 1e-6);
+  const sx = (now[3] - now[1]) / Math.max(origin[3] - origin[1], 1e-6);
+  const pt = ([y, x]: GridPoint): GridPoint => [now[0] + (y - origin[0]) * sy, now[1] + (x - origin[1]) * sx];
+  switch (p.kind) {
+    case 'region': {
+      const [a, b] = [pt([p.box[0], p.box[1]]), pt([p.box[2], p.box[3]])];
+      return { ...p, box: [a[0], a[1], b[0], b[1]] };
+    }
+    case 'marker':
+      return { ...p, at: pt(p.at) };
+    case 'arrow':
+      return { ...p, from: pt(p.from), to: pt(p.to) };
+    case 'rotate':
+      return { ...p, at: pt(p.at), radius: p.radius * sx };
+  }
+  return p;
+}
+
 export const turnsClockwise = (clockwise: boolean, view: View) => (view.mirrored ? !clockwise : clockwise);
 
 /** Top-left of a label box of size w×h next to an anchor: above it, flipped below near the top, kept inside the view. */
@@ -58,4 +82,13 @@ export function labelPos(anchor: Px, w: number, h: number, gap: number, view: Vi
   const above = anchor.y - gap - h;
   const y = above >= 0 ? above : Math.min(anchor.y + gap, Math.max(view.height - h, 0));
   return { x, y };
+}
+
+/** The scene as it should look now: anchored primitives moved with their part, lost ones dropped. */
+export function resolveScene(scene: Scene, tracker: AnchorTracker | null): Scene {
+  return scene.flatMap((p) => {
+    if (p.kind === 'badge' || !p.anchor) return [p];
+    const state = tracker?.get(p.anchor);
+    return state ? [follow(p, state.origin, state.box)] : [];
+  });
 }

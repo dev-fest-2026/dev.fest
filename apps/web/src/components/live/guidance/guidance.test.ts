@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { drawScene, TONE_COLOR, type Ctx } from './draw';
-import { boxPx, isDrawable, labelPos, toPx, turnsClockwise } from './layout';
+import type { AnchorTracker } from './anchors';
+import { boxPx, follow, isDrawable, labelPos, resolveScene, toPx, turnsClockwise } from './layout';
 import { highlightsScene, type Scene } from './scene';
 
 const view = { width: 640, height: 480, mirrored: false };
@@ -81,5 +82,36 @@ describe('drawScene', () => {
     const { ctx, calls } = fakeCtx();
     drawScene(ctx, [], view);
     expect(calls).toEqual([{ op: 'clearRect', args: [0, 0, 640, 480] }]);
+  });
+});
+
+describe('anchored primitives', () => {
+  it('move and scale with their anchor box', () => {
+    const origin = [100, 100, 300, 300] as [number, number, number, number];
+    const now = [200, 300, 600, 700] as [number, number, number, number]; // moved and twice as big
+    expect(follow({ kind: 'region', box: origin, tone: 'guide' }, origin, now).box).toEqual(now);
+    expect(follow({ kind: 'marker', at: [200, 200], tone: 'guide' }, origin, now).at).toEqual([400, 500]);
+    expect(follow({ kind: 'arrow', from: [100, 300], to: [100, 400], tone: 'guide' }, origin, now)).toMatchObject({ from: [200, 700], to: [200, 900] });
+    expect(follow({ kind: 'rotate', at: [200, 200], radius: 50, clockwise: true, tone: 'guide' }, origin, now).radius).toBe(100);
+  });
+
+  it('are drawn where the tracker sees the part, and left out while it is lost', () => {
+    const states: Record<string, unknown> = { panel: { box: [110, 120, 310, 320], origin: [100, 100, 300, 300], confidence: 0.8 } };
+    const tracker = { get: (id: string) => states[id] ?? null } as unknown as AnchorTracker;
+    const scene: Scene = [
+      { kind: 'region', box: [100, 100, 300, 300], tone: 'guide', anchor: 'panel' },
+      { kind: 'marker', at: [50, 50], tone: 'wrong', anchor: 'lost' },
+      { kind: 'marker', at: [50, 50], tone: 'guide' },
+      { kind: 'badge', text: 'hi', tone: 'caution' },
+    ];
+    const out = resolveScene(scene, tracker);
+    expect(out).toHaveLength(3);
+    expect(out[0]).toMatchObject({ box: [110, 120, 310, 320] });
+    expect(resolveScene(scene, null).map((p) => p.kind)).toEqual(['marker', 'badge']);
+  });
+
+  it('highlights are tied to an anchor only when one is tracked', () => {
+    const scene = highlightsScene([{ label: 'a', box2d: [1, 2, 3, 4] }, { label: 'b', box2d: [1, 2, 3, 4] }], 'guide', (l) => l === 'a');
+    expect(scene.map((p) => ('anchor' in p ? p.anchor : undefined))).toEqual(['a', undefined]);
   });
 });
