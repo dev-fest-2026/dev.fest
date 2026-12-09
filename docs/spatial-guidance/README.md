@@ -1,0 +1,182 @@
+# Spatial Visual Guidance: gap analysis and roadmap
+
+> Branch `experiment/spatial-guidance` (from `experiment/combined-perception`). Status: **Phase 0
+> done, nothing implemented yet.** Statuses below were checked against the code and tests, not the
+> plans. Related: [ARCHITECTURE.md](../ARCHITECTURE.md), [ARCHITECTURE-CHANGES.md](../ARCHITECTURE-CHANGES.md).
+
+## 1. Intended experience
+
+The camera view shows **what to do, where, and how**, before and during each step, and **where a
+mistake is and how to fix it**, attached to the physical target as the camera or object moves.
+Voice and text say the same thing. Driven by the workflow (manual → steps), not by the demo task.
+Advisory only: no graphic can approve or advance a step (`/verify` + rule engine keep that role).
+
+| Situation | Visual response |
+|---|---|
+| Step not started | Highlight the target part, arrow showing the required movement, short label |
+| Correct action in progress | Keep the target highlight and arrow attached to the moving part |
+| Wrong part moved / wrong state | Red highlight on **the actual wrong part**, arrow showing the correction |
+| Mistake corrected | Remove the red indicators, restore the step guidance |
+| Required state reached | Success indicator + "Check my step" |
+| Target hidden or position unsure | Hide spatial graphics, show a visibility hint |
+| Step approved | Guidance for the next step |
+
+## 2. What exists today (verified)
+
+| Capability | Where | Status |
+|---|---|---|
+| Boxes per **required object** (e.g. "hand"), `[ymin,xmin,ymax,xmax]` 0–1000 | `perceptionModelSchema.objects`, `decide()` → `highlights` | Implemented; unit-tested; **accuracy never measured** |
+| Box rendering (CSS rectangles + label), front-camera mirroring | `overlay.ts`, `LiveGuide.tsx` | Implemented, tested (mapping only) |
+| Stale-box guard: boxes hidden as soon as the picture changes | `Heartbeat.onScene` | Implemented, validated. **Means boxes vanish whenever anything moves: no tracking** |
+| Action / state / mistake recognition (text) | `/observe`, Live observer, `decide()` | Implemented, validated on finger clips (accuracy ~80–90 % per criterion) |
+| Mistake with correction text | `mistake.correction` | Implemented. **No location: which part is wrong is only in words** |
+| Voice + on-screen text, repetition control | `voice.ts`, `LiveGuide` | Implemented, validated in real runs |
+| Proactive text before a mistake | step instruction on entry; message only on confirmed findings | Partial: silent while in progress (by design) |
+| Point tracking (Lucas–Kanade, forward–backward check), ~8 ms/frame at 160×120 | `flow.ts` on `claude/perception-signals-cbde5b` | Implemented and unit-tested on that branch; **rejected for look scheduling, never tried for anchoring** |
+| Hand landmarks (21 points) | `handLandmarker.ts` on the same branch | Works; **98 ms/frame, 12 MB download, slow init**: too heavy as a default |
+| Arrows, paths, rotation, ghosts, success/visibility badges | – | **Missing** |
+| Part-level targets (a finger, a screw) in the step data | – | **Missing**: steps list objects, not the part to act on or the motion |
+| Coordinates tied to the frame they came from (latency compensation) | `capturedAt` exists on Live reports only | **Missing** for drawing |
+
+## 3. Gaps
+
+1. **Contract gap.** Neither the step nor the observation says *which part* to act on, *which
+   motion*, *where it should end up*, or *where a mistake is*. Fix: a small spatial section in the
+   existing observation (same request, no extra Gemini call) and an action hint in the step
+   (generated at ingestion, editable by the expert).
+2. **Tracking gap.** Gemini answers every 1.5–9 s about a frame that is already old; the overlay is
+   hidden on any change. Pixel-change detection says *that* something moved, not *where to*. Fix:
+   carry each Gemini anchor forward with local point tracking between answers, and drop it when the
+   points are lost.
+3. **Rendering gap.** Only rectangles. Fix: one Canvas 2D layer with a few general primitives.
+4. **Guidance-state gap.** No rule maps phase → which graphics to show. Fix: a pure function in the
+   guidance layer (instruction / in-progress / correction / ready / uncertain).
+5. **Accuracy unknown.** Nobody has measured whether Gemini's boxes or points land on a finger.
+   This decides everything else, so it is measured first (Phase 1).
+
+**Placement.** No new AI system and no new backend module. Spatial fields extend the existing
+perception contract (`packages/shared/perception.ts`, `decide()`); the tracker, guidance state and
+renderer are client modules next to the heartbeat (`apps/web/src/components/live/guidance/`). Shared
+code stays task-agnostic: nothing knows about fingers.
+
+## 4. Decisions (proposed)
+
+| # | Decision | Alternatives | Reason |
+|---|---|---|---|
+| S1 | Gemini locates (semantic grounding), a local tracker carries the anchor between answers | Gemini every frame; MediaPipe as the locator | Gemini knows *which* part; it is too slow to follow motion. Tracking points is task-agnostic and cheap |
+| S2 | Tracker = existing `flow.ts` (LK points inside the target box) | OpenCV.js (~8 MB), MediaPipe (hands only, 98 ms) | Already written and tested, ~8 ms/frame, no download, works for any object |
+| S3 | Coordinates come with the existing observation, no extra request | separate "guidance" call / `update_visual_guidance` tool call | No extra API cost or latency; one answer = one consistent picture |
+| S4 | Canvas 2D renderer, 2D image-space primitives | SVG, Three.js, WebXR | Simplest smooth option at 30–60 fps; 3D needs pose/depth we do not have |
+| S5 | Anchor invalidated → graphics hidden | keep last position | "Never show misleading guidance" |
+| S6 | MediaPipe only as an optional per-task locator if Phase 1 shows Gemini cannot point at fingers | default dependency | Keeps the engine general; avoids 12 MB and the GPU warm-up |
+
+## 5. Contract sketch (Phase 1 confirms or changes it)
+
+Added to the model's per-frame answer (both `/observe` and Live use the same schema):
+
+```ts
+spatial: {
+  target:  { label, point: [y, x], box2d } | null,   // the part to act on now
+  goal:    [y, x] | null,                             // where the target should end up (arrow end)
+  motion:  'raise'|'lower'|'move'|'push'|'pull'|'rotate_cw'|'rotate_ccw'|'none',
+  wrong:   { label, point: [y, x], box2d, motion } | null   // the part in a wrong state + the fix
+}
+```
+
+Added to the step (ingestion, expert-editable): `action: { target: string, motion }` so the model
+is told which part matters and only has to find it.
+
+Renderer input (client, after tracking): `{ mode, primitives: [{ kind, anchorId, points, label }], validUntil }`.
+
+## 6. Roadmap
+
+| Phase | Problem | Reuses | Done when |
+|---|---|---|---|
+| **1** Spatial accuracy + contract | Can Gemini (Live, Flash Lite) point at the right finger? | recorded finger frames, eval scripts | ≥ 80 % of points inside the correct finger on recorded frames, in both observers; contract fixed |
+| **2** Renderer | Draw primitives correctly on the video | `overlay.ts` mapping | Canvas layer with highlight, marker, arrow, label, success, visibility badge; mirroring/aspect tested; no AI needed to test |
+| **3** Anchor tracking | Keep graphics on the moving target | `flow.ts` | On replay: anchor error < 10 % of frame width while the hand moves; hidden within 0.5 s when lost; re-acquired at the next answer |
+| **4** Proactive guidance | Show the next action before it starts | `decide()` phases, voice | Target + arrow shown before the action; matches voice/text |
+| **5** Visual correction | Point at the wrong part and show the fix | `mistake`, confirmations | Red marker on the actual wrong finger, removed once corrected |
+| **6** Polish | Animation, paths, rotation, ghosts | renderer | Only after 1–5 work |
+| **7** Validation | Finger scenarios A–G + one non-finger task | camera runs | Measurements in §7 recorded |
+
+Order is strict: 1 decides whether S2/S6 hold; 2 can start in parallel with 1.
+
+## 7. Acceptance measurements
+
+Point accuracy (inside the correct part), anchor error during motion, time to hide when lost,
+re-acquisition time, correct proactive guidance rate, false corrections per 100 looks, guidance
+latency, frames per second while rendering + tracking, extra tokens per look, and the same set on
+one non-finger task.
+
+## 8. Risks and open questions
+
+- Gemini point/box accuracy on small parts (fingers) is unknown: the main risk.
+- Coordinates refer to a frame 1.5–9 s old; tracking must bridge that gap from the captured frame.
+- Hands are low-texture: LK points may be few; may need the box centre + motion of the box's points.
+- Time: deadline 2026-12-10, and Firebase + deploy is still open (docs/TODO.md item 1).
+
+## 9. Phase 1 results: can Gemini locate parts? (2026-12-09)
+
+`apps/api/scripts/live-eval/spatial-probe.mjs`: 10 finger frames (clips 1–2, every finger state)
+and 2 desk frames (container, bottle, coat/mug), 2 runs, Flash Lite and Live (fresh session per
+frame). Each answer: per part a state, a point and a box on the 0–1000 grid. Scored **by eye** on
+the drawn points (frames are local, never committed); "correct" = the point lies on the right part.
+
+| | Flash Lite | Live |
+|---|---|---|
+| Fingers, run 1 (point on the right finger) | ~33/40 (83 %) | ~31/39 (79 %) |
+| Clear frames (fist, one or two raised fingers) | all correct | all correct |
+| Overlapping raised fingers in front of the face (clip 2, 80 s) | 2/5 both runs, same mistake | 2/5 run 1, better run 2 |
+| Whole hand mirrored (thumb named little finger, etc.) | never | 1 of 20 hand answers |
+| Same point in both runs (< 80/1000 apart) | 44/53 | 37/55 |
+| Desk objects (box + point on the object) | 6/6 | 6/6 |
+| Median time per answer (standalone call) | 2.3 s | 2.9 s |
+
+**Reading:**
+- Gemini finds **where** things are well: fingertips, the hand, desk objects. Boxes and points land
+  on the part.
+- **Which finger is which** is the weak point: right on clear views, wrong when raised fingers
+  overlap, and Live occasionally flips the whole hand. For Scenario D ("point at the wrong finger")
+  a wrong identity is worse than no graphic.
+- Answers are 2–3 s old when they arrive, so graphics need local tracking regardless (S1/S2 stand).
+
+**Decision options for part identity on hands:**
+1. Gemini only, shown only after two looks agree (the existing confirmation streak) and hidden
+   otherwise. Simplest; misses the hard frames.
+2. MediaPipe Hand Landmarker as an optional locator for hand parts: fixed anatomical identity
+   (landmark 4 = thumb tip, 8 = index tip…) and its own tracking at video rate. Cost measured
+   earlier: ~98 ms/frame (upper bound), 12 MB download. Gemini still says *which* finger matters
+   and *whether* it is right; MediaPipe only says where each finger is. Objects keep Gemini boxes +
+   point tracking.
+
+### MediaPipe Hand Landmarker, offline check (same frames)
+
+Python `mediapipe` 1.3.0 + `hand_landmarker.task` (float16) in a scratch venv, CPU. Not added to the
+app. Fingertips drawn and checked by eye; finger states derived from tip vs. middle-joint distance
+to the wrist.
+
+| | Gemini Live (run 1) | MediaPipe |
+|---|---|---|
+| Frames with every finger in the right place | 7/10 | 8/10 |
+| 56 s frame (two fingers up, in front of the face) | correct | **no hand found** (safe: nothing drawn) |
+| 80 s frame (four fingers overlapping the face) | wrong (middle placed on palm) | **wrong skeleton** (index drawn on the thumb), states still right by chance |
+| clip 1, 25 s (palm open, little finger folded) | **whole hand flipped** | correct |
+| Same answer on a repeat | 37/55 points | identical (deterministic) |
+| Time per frame | 2–3 s (network) | 21 ms median here (Python, CPU); 67–98 ms measured earlier in the browser (GPU), 8–13 s start-up, 12 MB |
+| Over the whole clips (2 fps, VIDEO mode) | – | clip 2: hand in 184/190 frames, finger sequence follows the real one (thumb → +index 34 s → +middle 52 s → +ring 67 s → +little ~80 s), flickers ring/little while overlapping (78–84 s). Desk clip: 0 false hands |
+| Objects (container, bottle, a furniture part) | yes | **no**: hands only |
+
+**Verdict.**
+- MediaPipe is more consistent (no flipped hands, same answer every time) and fast enough to follow
+  a hand at video rate. It does **not** solve the hard case: on overlapping fingers both fail, on
+  different frames.
+- For GuideLens's real use (assembling objects) it only answers "where is the hand", never "where
+  is the bracket/screw/panel". The parts the guidance has to point at still need Gemini + a generic
+  tracker.
+- **Decision: not integrated.** The core stays general: Gemini locates (with the two-look
+  confirmation before a part marker is shown), the generic point tracker (Phase 3) keeps graphics
+  attached. MediaPipe is reconsidered only as an optional hand-part locator behind the same anchor
+  interface if Phase 3 shows the generic tracker cannot keep a marker on a finger.
+- Demo implication: perform the finger task with the hand clear of the face; both methods are
+  right on clear views.

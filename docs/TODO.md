@@ -18,7 +18,8 @@ Recommended order: 1 → 2 → 3. Items 5 and 6 only if time remains.
   [ARCHITECTURE-CHANGES.md](ARCHITECTURE-CHANGES.md) into ARCHITECTURE.md. Merge only with team
   approval.
 - [ ] **5. Gemini Live speaking the guidance.** The browser's built-in voice works as the fallback.
-- [ ] **6. Arrows on the camera overlay.** Boxes and labels already work.
+- [ ] **6. Spatial visual guidance** (arrows, part highlights, tracked anchors, visual corrections): plan in
+  [spatial-guidance/README.md](spatial-guidance/README.md), branch `experiment/spatial-guidance`.
 - [ ] **7. Update the status table in ARCHITECTURE.md §12.** It still lists ingestion as "to build";
   it is built.
 - [ ] **Phase 2:** video ingestion (deferred).

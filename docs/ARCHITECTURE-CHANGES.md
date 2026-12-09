@@ -29,6 +29,7 @@
 | C5 | **Live session handling.** Ephemeral token from the API with the configuration locked (model, prompt, tool, context trimming); automatic reconnect, with a new token when Google refuses to resume (it does after ~10 min); context trimmed at 20K tokens (down to 10K) with the step text repeated in every report request. | §5 / §11 security line (ephemeral tokens already planned) | Without trimming, answers slowed from 2.3 s to 5.5 s in 13 min and half the reports were lost; with it, 1.5 s flat and equal accuracy. |
 | C6 | **New endpoints** `POST /attempts/:id/live/session` (token), `GET …/live/context` (current step text), `POST …/live/report` (validate → guard → `decide()`), `POST …/live/event` (client events to the log). | §5.2 module list | Needed by C1–C5. All refuse reports for a step the attempt has left (409). |
 | C7 | **Observation model default:** Gemini 3.5 Flash Lite for `/observe` (Flash is kept for `/verify`); Live model `gemini-3.8-live`. | §7.1 | Flash's free tier is 20 requests a day; Flash Lite 500; Live has no daily cap. |
+| C8 | **Spatial visual guidance (planned, branch `experiment/spatial-guidance`).** Part-level target, goal point, motion and wrong-part location added to the existing observation; local point tracking (`flow.ts`) keeps graphics on the moving part; Canvas 2D renderer. Design and status: [spatial-guidance/README.md](spatial-guidance/README.md). | §5.1 overlay renderer, §7.4, §6.3 | Not built yet; Phase 1 measures Gemini point accuracy first. |
 
 ## Considered and rejected
 
