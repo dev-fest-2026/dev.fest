@@ -325,3 +325,23 @@ result drawn and checked by eye. Latency 1.6–8.8 s per look (mostly 2.5–4 s)
 **Reading:** Flash Lite is better than Live for guidance here: correct finger state, fresh boxes
 each look, and both correct mistake locations. The remaining risk is state judgment (left/right
 relations), which spatial guidance does not change.
+
+## 15. Phase 7: live camera run 1 (2026-12-09, Flash Lite observer)
+
+Full five-step finger task on the real camera, ~6 min, 29 Gemini requests (22 observe, 7 verify).
+
+| Check | Result |
+|---|---|
+| Workflow end to end | 5/5 steps approved; verify rejected 2 wrong hands (ring step: little finger up instead; little step: index folded) and approved after correction. |
+| Readiness | Every step reached "Looks done" on the 2nd agreeing look. |
+| Hand out of view | UNCERTAIN twice, "Please bring your hand into view" (graphics hidden). |
+| False mistake | Once (ring "still folded" during the action), held back by the confirmation rule. |
+| Observer missed the wrong hands | In both cases verify caught, the observer said READY (wrong-finger identity), so **Scenario D never fired**. |
+| Proactive guide (B) | Never NOT_STARTED: each next finger was raised before two looks, so no guide could be confirmed. |
+| Latency | Looks 2.3–6 s typical; one network retry 36 s, one 17 s; verify 5–36 s. |
+
+The log did not record the guide or the wrong-part location, so the drawn graphics cannot be
+checked from it; the observe log line now includes them (`guide …`, `wrong …`) for run 2.
+
+**Run 2 needs:** pause ~10 s with the fist still before each finger (Scenario B), and hold a
+clearly wrong finger for ~10 s (D), then lower it (E).

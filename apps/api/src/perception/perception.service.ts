@@ -115,6 +115,9 @@ export class PerceptionService {
         ` | sees "${result.observedState}"` +
         (result.change ? ` | action "${result.change}"` : '') +
         (raw.mistake ? ` | mistake ${raw.mistake.kind}/${raw.mistake.certainty} "${raw.mistake.evidence}"` : '') +
+        // EXPERIMENT (spatial guidance): what the overlay can draw for this look.
+        (result.guide ? ` | guide ${result.guide.target} ${result.guide.motion} [${result.guide.box2d}]` : raw.guide ? ` | guide dropped (${raw.guide.target})` : '') +
+        (result.mistake?.where ? ` | wrong ${result.mistake.where.target} ${result.mistake.where.motion} [${result.mistake.where.box2d}]` : '') +
         ` | says ${result.message ? `"${result.message}"` : '-'} | streak ${result.memory.streak ? `${result.memory.streak.key}x${result.memory.streak.count}` : '-'}`,
     );
     return result;
