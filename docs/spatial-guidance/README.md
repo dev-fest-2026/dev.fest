@@ -478,3 +478,43 @@ Open: Flash Lite's per-minute limit was hit once in the browser run before the c
 3-5 s, two calls each); a daily cap of 500 calls is about 375 looks at 1.33 calls. Two wrong parts
 at once alternate targets and do not confirm. The Live observer still uses the single-call prompt
 (40/50 in §19); its `/observe` fallback uses the two-stage look. A person-driven run is next.
+
+## 21. Run 3, marker priority, and Live + evidence-first (2026-12-09)
+
+**Run 3 (person, Flash Lite two-stage):** thumb and index approved, stopped on the middle step.
+Part states followed the real hand (ring raised early, thumb folded back, index dropped); index
+and middle guides proposed; one red marker confirmed (ring finger, "Fold the ring finger").
+With two wrong parts at once the marker alternated (thumb / ring, 5 looks) and never confirmed.
+Gemini was degraded: about 25 failed requests (503 / unreachable), looks 3-31 s (typ. 6 s).
+
+**Fix (33dc850):** the judge checks every reported part (OK / TODO / WRONG) before the criteria;
+the marker goes on the WRONG part first by name. Two-wrong photo: same part 3/4 looks; the fourth
+was a stage-1 misread (fingers shifted by one), which the two-look rule filters.
+
+**Live as stage 1 (measured, run 2 photos, evidence-first prompt, 2 x 5 each):**
+
+| Live setting | Finger states right | Report latency |
+|---|---|---|
+| default media resolution | 40/50 (5 wrong, 5 unsure) | 1.0-2.7 s |
+| `MEDIA_RESOLUTION_HIGH` | 47/50 (ring finger raised read as folded, 2/2) | 1.1-3.4 s, typ. 1.4 s |
+
+Flash Lite stage 1 on the same photos: 50/50, about 2.4 s; judge (text) 0.9-1.5 s or 0 when cached.
+
+**Simplest combination (not built):** the Live session reports parts instead of a judged
+observation - `PARTS_SYSTEM_INSTRUCTION` + a `report_parts` tool from `partsReportSchema`, high
+media resolution, required object names only as context. The server's `/live/report` runs the
+same text judge and `mergeLook` as `/observe`, then decide(). Optionally, CONFIRM and PERIODIC
+looks go to `/observe` (Flash Lite two-stage), so every confirmed marker or "looks done" includes one
+Flash Lite reading. Tracking, verification, approval and progression are untouched.
+
+| | Today (Flash Lite two-stage) | Live stage 1 + judge | + Flash Lite confirms |
+|---|---|---|---|
+| Look latency | ~3.4 s (6 s when Gemini degraded) | ~1.4 s cached, ~2.6 s judged | first arrow ~1.5-2.6 s; confirm ~3.4 s |
+| Flash Lite calls per look | 1.33 | ~0.33 (judge only, uncached) | ~0.6 |
+| Recognition | 50/50 | 47/50, misses some adjacent parts | Live first, Flash Lite confirms |
+
+Limits: Live's misses are on adjacent similar parts - the case that matters; a consistent miss
+proposes nothing, so no confirm look is triggered (the PERIODIC look is the safety net). The Live
+session keeps earlier frames in its context, so the bias risk is lower than before (no step text) but
+not zero. Live is a preview model with ephemeral tokens and reconnects; measured on stills, not
+streamed camera video.
