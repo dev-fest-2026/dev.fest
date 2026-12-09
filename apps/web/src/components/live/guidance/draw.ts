@@ -16,6 +16,7 @@ const HALO = 'rgba(0,0,0,0.55)';
 export type Ctx = Pick<
   CanvasRenderingContext2D,
   | 'save'
+  | 'globalAlpha'
   | 'restore'
   | 'clearRect'
   | 'beginPath'
@@ -46,6 +47,7 @@ export function drawScene(ctx: Ctx, scene: Scene, view: View): void {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    if (p.kind !== 'badge' && p.alpha !== undefined) ctx.globalAlpha = p.alpha;
     if (p.kind === 'badge') drawBadge(ctx, p.text, p.tone, badges++, s, view);
     else drawPlaced(ctx, p, s, view);
     ctx.restore();

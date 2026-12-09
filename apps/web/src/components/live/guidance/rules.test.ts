@@ -1,8 +1,8 @@
 import type { ObservationResult } from '@guidelens/shared';
 import { describe, expect, it } from 'vitest';
-import { agrees, guidanceScene, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR, type Guide } from './rules';
+import { agrees, guidanceScene, guideShown, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR, type Guide } from './rules';
 
-const guide: Guide = { target: 'Left panel', box2d: [200, 100, 600, 300], point: [400, 200], motion: 'MOVE', goal: [400, 600] };
+const guide: NonNullable<ObservationResult['guide']> = { target: 'Left panel', box2d: [200, 100, 600, 300], point: [400, 200], motion: 'MOVE', goal: [400, 600], certainty: 'POSSIBLE' };
 const obs = (over: Partial<ObservationResult> = {}): ObservationResult => ({
   stepId: 's1',
   phase: 'IN_PROGRESS',
@@ -75,5 +75,15 @@ describe('visual correction', () => {
     const after = guidanceScene(obs({ phase: 'IN_PROGRESS', mistake: null }), true);
     expect(after.some((p) => p.tone === 'wrong')).toBe(false);
     expect(after[0]).toMatchObject({ anchor: TARGET_ANCHOR });
+  });
+});
+
+describe('when a guide may be drawn', () => {
+  it('confirmed guides always; a single look only for a clearly identifiable part that is tracked', () => {
+    expect(guideShown(guide, true, false)).toBe(true);
+    expect(guideShown({ ...guide, certainty: 'CLEAR' }, false, true)).toBe(true);
+    expect(guideShown({ ...guide, certainty: 'CLEAR' }, false, false)).toBe(false); // not tracked: not reliable enough
+    expect(guideShown(guide, false, true)).toBe(false); // similar neighbours (fingers): keep the two-look rule
+    expect(guideShown(null, true, true)).toBe(false);
   });
 });

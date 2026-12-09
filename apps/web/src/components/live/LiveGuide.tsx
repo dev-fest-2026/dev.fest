@@ -23,7 +23,7 @@ import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { GuidanceLayer } from './guidance/GuidanceLayer';
-import { agrees, guidanceScene, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR } from './guidance/rules';
+import { agrees, guidanceScene, guideShown, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR } from './guidance/rules';
 import type { GridBox } from './guidance/scene';
 import { useAnchors } from './guidance/useAnchors';
 import { lookSettingsFor } from './observer';
@@ -277,7 +277,9 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   const scene = useMemo(() => {
     if (!observation || checking) return [];
     // A tracked graphic follows its part; an untracked one is shown only while the picture still matches the analysed frame.
-    return placeScene(guidanceScene(observation, placed?.confirmed ?? false), (a) => placed?.labels.has(a) ?? false, sceneMatches);
+    const tracked = (a: string) => placed?.labels.has(a) ?? false;
+    const showGuide = guideShown(observation.guide, placed?.confirmed ?? false, tracked(TARGET_ANCHOR));
+    return placeScene(guidanceScene(observation, showGuide), tracked, sceneMatches);
   }, [observation, checking, sceneMatches, placed]);
   const manual = step.manualChecks.map((text, i) => ({ id: `m${i + 1}`, text }));
   const used = usage.data;

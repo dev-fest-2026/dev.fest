@@ -345,3 +345,42 @@ checked from it; the observe log line now includes them (`guide …`, `wrong …
 
 **Run 2 needs:** pause ~10 s with the fist still before each finger (Scenario B), and hold a
 clearly wrong finger for ~10 s (D), then lower it (E).
+
+## 16. Timely guidance (built 2026-12-09, after live run 1)
+
+Run 1 showed no arrows: every guide waited for two agreeing looks of the unfinished step (~10 s),
+the person was faster, and the wrong fingers were never flagged. Changes (no extra model, no change
+to decisions, verification or progression):
+
+| Rule | Behaviour |
+|---|---|
+| START look | The first look of every step (and after the camera opens) is taken as soon as the scene is still, after the short gap (2 s), instead of waiting for a change or the periodic timer. |
+| Guide certainty | The guide carries `certainty` (prompt `observe-v6`): CLEAR only if the part cannot be confused with a similar neighbour; POSSIBLE for one of several similar parts side by side (fingers, a row of screws) or partly hidden. Missing = POSSIBLE. |
+| Provisional guide | Drawn after one look only when CLEAR **and** its anchor is tracked; POSSIBLE keeps the two-look rule. |
+| Follow-up look | A new unconfirmed guide gets one CONFIRM look after the short gap (never chained), so a two-look guide appears ~2–4 s after the first. |
+| Fade | A tracked graphic fades as its tracked points drop from 60 % to the 30 % loss threshold, then disappears; nothing stays after tracking is lost. |
+| Mistake marker | Unchanged: two-look confirmation. |
+
+**Browser check, recorded finger clip as the camera:**
+
+| Observer | Controlled by | Result |
+|---|---|---|
+| Flash Lite (`/observe`) | `[observe]` lines, trigger START first | START look on camera open; thumb guide CLEAR (provisional), follow-up CONFIRM ~6 s later (answers took 2–12.6 s). |
+| Live hybrid (`?observer=live`) | `[live-observe] mode=live`; no `/observe` fallback was used | START 1.4 s; thumb guide POSSIBLE, CONFIRM 2 s later agreed, arrow drawn ~10 s after the camera opened; later a confirmed red "index finger: lower" box on the raised index finger. Reports 0.05–2.9 s. |
+
+Not checked: the START look after a real step approval (unit-tested), and a person-driven run.
+
+## 17. Wrong-finger recognition (separate from rendering and tracking)
+
+The two hands "Check my step" rejected in run 1, sent to Flash Lite with the app's prompt (frames
+resized like the heartbeat's):
+
+| Photo (by eye) | Flash Lite, repeated |
+|---|---|
+| Ring step: ring folded, little finger up | "ring and little folded" / "ring up, little folded": never the actual fingers; different answers for the same picture. |
+| Little step: looks like all five up (verify said index folded) | "all five extended" ×3. By eye this may be a verify false rejection; not conclusive. |
+
+Reading: the observer counts raised fingers about right but assigns them to the fingers the
+sequence expects (expectation bias), and is inconsistent on one picture. This is perception, not
+the overlay. Options, not built: ask for each finger in order with its state before the verdict,
+send a larger crop of the hand, or the optional hand locator (MediaPipe identified 8/10, S6).

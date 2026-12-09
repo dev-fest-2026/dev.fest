@@ -281,7 +281,12 @@ describe('decide: spatial guide (advisory)', () => {
   it('passes a drawable guide through while the person still has to act', () => {
     const [r] = run([frame({ guide })]);
     expect(r!.phase).toBe('IN_PROGRESS');
-    expect(r!.guide).toEqual({ target: 'index finger', box2d: [250, 400, 500, 500], point: [300, 450], motion: 'RAISE', goal: [120, 450] });
+    expect(r!.guide).toEqual({ target: 'index finger', box2d: [250, 400, 500, 500], point: [300, 450], motion: 'RAISE', goal: [120, 450], certainty: 'POSSIBLE' });
+  });
+
+  it('keeps the guide certainty only when the model says CLEAR (unknown = POSSIBLE)', () => {
+    expect(run([frame({ guide: { ...guide, certainty: 'CLEAR' } })])[0]!.guide!.certainty).toBe('CLEAR');
+    expect(run([frame({ guide: { ...guide, certainty: 'POSSIBLE' } })])[0]!.guide!.certainty).toBe('POSSIBLE');
   });
 
   it('defaults the point to the box centre and drops a bad goal', () => {

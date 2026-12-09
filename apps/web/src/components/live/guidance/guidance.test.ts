@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { drawScene, TONE_COLOR, type Ctx } from './draw';
 import type { AnchorTracker } from './anchors';
-import { boxPx, follow, isDrawable, labelPos, resolveScene, toPx, turnsClockwise } from './layout';
+import { boxPx, follow, isDrawable, labelPos, resolveScene, toPx, turnsClockwise, trackedAlpha } from './layout';
 import { highlightsScene, type Scene } from './scene';
 
 const view = { width: 640, height: 480, mirrored: false };
@@ -113,5 +113,14 @@ describe('anchored primitives', () => {
   it('highlights are tied to an anchor only when one is tracked', () => {
     const scene = highlightsScene([{ label: 'a', box2d: [1, 2, 3, 4] }, { label: 'b', box2d: [1, 2, 3, 4] }], 'guide', (l) => l === 'a');
     expect(scene.map((p) => ('anchor' in p ? p.anchor : undefined))).toEqual(['a', undefined]);
+  });
+});
+
+describe('trackedAlpha', () => {
+  it('full while well tracked, fading towards the loss threshold, never invisible while still drawn', () => {
+    expect(trackedAlpha(0.9)).toBe(1);
+    expect(trackedAlpha(0.6)).toBeCloseTo(1);
+    expect(trackedAlpha(0.45)).toBeCloseTo(0.5);
+    expect(trackedAlpha(0.3)).toBe(0.25);
   });
 });

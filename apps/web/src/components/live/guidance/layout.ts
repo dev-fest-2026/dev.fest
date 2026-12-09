@@ -85,10 +85,19 @@ export function labelPos(anchor: Px, w: number, h: number, gap: number, view: Vi
 }
 
 /** The scene as it should look now: anchored primitives moved with their part, lost ones dropped. */
+/**
+ * Opacity of a tracked graphic from the share of its points still followed: full down to 60 %, then
+ * fading towards the loss threshold (30 %, anchors.ts), where it is dropped. It fades only while
+ * still tracked, so a fading graphic is still on its part; nothing stays behind once tracking is lost.
+ */
+export function trackedAlpha(confidence: number): number {
+  return Math.min(1, Math.max(0.25, (confidence - 0.3) / 0.3));
+}
+
 export function resolveScene(scene: Scene, tracker: AnchorTracker | null): Scene {
   return scene.flatMap((p) => {
     if (p.kind === 'badge' || !p.anchor) return [p];
     const state = tracker?.get(p.anchor);
-    return state ? [follow(p, state.origin, state.box)] : [];
+    return state ? [{ ...follow(p, state.origin, state.box), alpha: trackedAlpha(state.confidence) }] : [];
   });
 }

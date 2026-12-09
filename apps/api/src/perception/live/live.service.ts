@@ -126,6 +126,9 @@ export class LiveService {
       activity: report.activity,
       started: report.stepStarted,
       says: result.message,
+      // EXPERIMENT (spatial guidance): what the overlay can draw for this report.
+      guide: result.guide && `${result.guide.target} ${result.guide.motion} ${result.guide.certainty}`,
+      wrong: result.mistake?.where ? `${result.mistake.where.target} ${result.mistake.where.motion}` : null,
       streak: result.memory.streak,
     });
     return result;

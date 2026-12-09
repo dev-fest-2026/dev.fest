@@ -22,6 +22,8 @@ interface Placed {
   tone: Tone;
   label?: string;
   anchor?: string;
+  /** Opacity 0–1 (default 1): a tracked graphic fades as its tracking weakens, before it is dropped. */
+  alpha?: number;
 }
 
 export type Primitive =

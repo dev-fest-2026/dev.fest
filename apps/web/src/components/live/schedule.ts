@@ -13,7 +13,12 @@ import type { ObservationPhase, ObserveTrigger } from '@guidelens/shared';
  *               frame never corrects on its own: the API wants one more confirming look, which is
  *               taken after the normal gap (CONFIRM), still or not, so a correction is not held back.
  *
- * All four share one gate: at least minGapMs between look requests (counted from when a look is
+ * 5. START    — the first look of a step (or after the camera opens): its guidance should not wait
+ *               for a change or the periodic timer. Taken once the scene is still, after priorityGapMs.
+ * 6. CONFIRM   — also when the last answer gave a guide the look before did not agree with: one quick
+ *               follow-up (after priorityGapMs) decides whether it is drawn or replaced.
+ *
+ * All share one gate: at least minGapMs between look requests (counted from when a look is
  * sent, not from its answer), one look at a time, none during a check, and the same request budget
  * (LiveGuide.look and the API enforce those). One exception: when an action has just ended (movement
  * stopped since the last look was sent) and the picture changed, its CHANGE look comes after the
@@ -98,6 +103,10 @@ export interface LookState {
   phase: ObservationPhase | undefined;
   /** Movement stopped after the last look was sent: an action has just ended. */
   actionEnded?: boolean;
+  /** No look has been taken on this step yet. */
+  stepStart?: boolean;
+  /** The last answer gave a guide that is not confirmed yet and has had no follow-up. */
+  guidePending?: boolean;
 }
 
 export type LookDecision = { look: true; trigger: ObserveTrigger; moving: boolean } | { look: false };
@@ -111,6 +120,11 @@ export function periodicWait(settings: LookSettings, repeats: number): number {
 export function nextLook(state: LookState, settings: LookSettings): LookDecision {
   const sinceLook = state.now - state.lastLookAt;
   const moving = state.now - state.lastMotionAt < settings.stillMs;
+  // Guidance for a new step, and the follow-up that confirms a new guide, come after the short gap.
+  if (!moving && sinceLook >= settings.priorityGapMs) {
+    if (state.stepStart) return { look: true, trigger: 'START', moving };
+    if (state.guidePending) return { look: true, trigger: 'CONFIRM', moving };
+  }
   if (sinceLook < settings.minGapMs) {
     // An action just ended and left a new picture: look at its result sooner (still one at a time).
     const priority =

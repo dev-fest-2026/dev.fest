@@ -90,3 +90,13 @@ describe('nextLook (when the heartbeat asks Gemini)', () => {
     expect(trigger({ changedShare: 0.02 }, off)).toBe('CHANGE');
   });
 });
+
+describe('nextLook: timely guidance', () => {
+  const soon = { lastLookAt: T - S.priorityGapMs };
+  it('a step start or an unconfirmed guide looks after the short gap, only while still', () => {
+    expect(trigger({ ...soon, stepStart: true })).toBe('START');
+    expect(trigger({ ...soon, guidePending: true })).toBe('CONFIRM');
+    expect(trigger({ lastLookAt: T - S.priorityGapMs + 100, stepStart: true })).toBe('wait');
+    expect(trigger({ ...soon, stepStart: true, lastMotionAt: T })).toBe('wait'); // moving: the action is still going
+  });
+});

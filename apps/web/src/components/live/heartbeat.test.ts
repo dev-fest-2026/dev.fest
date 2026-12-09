@@ -116,14 +116,14 @@ afterEach(() => vi.useRealTimers());
 describe('heartbeat controller', () => {
   it('H1: looks without being asked; the next look waits for the answer, the gap counts from the request', async () => {
     const t = setup();
-    await wait(SETTINGS.periodicMs + SAMPLE_MS);
-    expect(t.requests).toHaveLength(1); // periodic look on a still scene
+    await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
+    expect(t.requests).toHaveLength(1); // the step's first look comes after the short gap (START)
     t.show(CHANGED);
     await wait(3000);
     expect(t.requests).toHaveLength(1); // one at a time: still waiting for the (slow) answer
     await t.answer(result('s1'));
     await wait(SAMPLE_MS); // the gap (2 s) has already passed since the request: no extra wait
-    expect(t.requests.map((r) => r.trigger)).toEqual(['PERIODIC', 'CHANGE']);
+    expect(t.requests.map((r) => r.trigger)).toEqual(['START', 'CHANGE']);
   });
 
   it('cadence: with a 3 s answer and a 5 s gap, a changing scene is looked at every ~5 s (was gap + answer)', async () => {
@@ -356,5 +356,32 @@ describe('heartbeat controller', () => {
     await wait(0);
     expect(t.requests).toHaveLength(0);
     expect(t.deps.onSkipped).toHaveBeenCalledWith('blurry', false);
+  });
+});
+
+const withGuide = (target: string, x: number): ObservationResult => ({
+  ...result('s1'),
+  guide: { target, box2d: [100, x - 50, 300, x + 50], point: [200, x], motion: 'RAISE', goal: null, certainty: 'POSSIBLE' },
+});
+
+describe('heartbeat: timely guidance', () => {
+  it('each new step gets its first look after the short gap, without waiting for a change or the timer', async () => {
+    const t = setup();
+    await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
+    await t.answer(result('s1'));
+    t.hb.setStep('s2');
+    await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
+    expect(t.requests.map((r) => [r.stepId, r.trigger])).toEqual([['s1', 'START'], ['s2', 'START']]);
+  });
+
+  it('a new guide gets one quick follow-up look; an agreeing or follow-up answer asks for none', async () => {
+    const t = setup({ ...SETTINGS, periodicMs: 0 });
+    await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
+    await t.answer(withGuide('index finger', 500)); // new guide: follow-up
+    await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
+    expect(t.requests.map((r) => r.trigger)).toEqual(['START', 'CONFIRM']);
+    await t.answer(withGuide('middle finger', 600)); // disagrees, but it answered a follow-up: no chain
+    await wait(SETTINGS.minGapMs * 3);
+    expect(t.requests).toHaveLength(2);
   });
 });

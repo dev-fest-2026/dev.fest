@@ -139,6 +139,15 @@ export const perceptionModelSchema = z.object({
     .nullable()
     .describe("If the view is not good enough: what to show. Otherwise null."),
   guide: spatialPartModelSchema
+    .extend({
+      certainty: z
+        .enum(["CLEAR", "POSSIBLE"])
+        .describe(
+          "CLEAR only if this part cannot be confused with a similar part next to it (e.g. the only mug, a uniquely shaped panel). POSSIBLE if it is one of several similar parts side by side (fingers, a row of identical screws) or partly hidden.",
+        )
+        // Optional so an answer without it still parses; unknown counts as POSSIBLE.
+        .optional(),
+    })
     .nullable()
     .optional()
     .describe(
@@ -202,7 +211,8 @@ export const observationResultSchema = z.object({
    * Where and how to act next (spatial guidance, advisory): only while the step is not started or in
    * progress, with a valid box on the target part. Drawing it never approves or advances anything.
    */
-  guide: spatialPartSchema.nullable(),
+  /** certainty CLEAR: the part cannot be confused with a similar neighbour, so it may be drawn after one look. */
+  guide: spatialPartSchema.extend({ certainty: z.enum(["CLEAR", "POSSIBLE"]) }).nullable(),
   memory: stepMemorySchema,
 });
 export type ObservationResult = z.infer<typeof observationResultSchema>;

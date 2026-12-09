@@ -60,8 +60,18 @@ function partPrimitives(g: SpatialPart, tone: Primitive['tone'], anchor: string)
   return out;
 }
 
-/** What to draw for one observation; `guideConfirmed` = the previous look agreed on the target part. */
-export function guidanceScene(obs: ObservationResult, guideConfirmed: boolean): Scene {
+/**
+ * Whether the guide may be drawn now. Confirmed (two looks agree) always; after one look only when
+ * the part cannot be confused with a similar neighbour (certainty CLEAR) and the tracker is
+ * following it, so the graphic sits on the part and disappears with it. Similar parts side by side
+ * (fingers, a row of screws) keep the two-look rule; a quick follow-up look confirms them (heartbeat).
+ */
+export function guideShown(guide: ObservationResult['guide'], confirmed: boolean, targetTracked: boolean): boolean {
+  return !!guide && (confirmed || (guide.certainty === 'CLEAR' && targetTracked));
+}
+
+/** What to draw for one observation; `showGuide` = guideShown(...) for its guide. */
+export function guidanceScene(obs: ObservationResult, showGuide: boolean): Scene {
   const objects = (tone: Primitive['tone']) => highlightsScene(obs.highlights, tone).map((p) => (p.kind === 'badge' ? p : { ...p, anchor: p.label }));
   switch (obs.phase) {
     case 'READY_TO_VERIFY':
@@ -71,7 +81,7 @@ export function guidanceScene(obs: ObservationResult, guideConfirmed: boolean): 
     case 'MISTAKE':
       return obs.mistake?.where ? partPrimitives(obs.mistake.where, 'wrong', MISTAKE_ANCHOR) : objects('guide');
     default:
-      return obs.guide && guideConfirmed ? partPrimitives(obs.guide, 'guide', TARGET_ANCHOR) : objects('guide');
+      return obs.guide && showGuide ? partPrimitives(obs.guide, 'guide', TARGET_ANCHOR) : objects('guide');
   }
 }
 

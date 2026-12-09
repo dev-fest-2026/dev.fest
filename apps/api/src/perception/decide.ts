@@ -47,7 +47,13 @@ function validPoint(p: number[] | null | undefined): Point | null {
  * on belongs to one of the step's objects, so its centre must lie inside one of their boxes (10 %
  * margin): a "finger" placed on a face, or a part on the wrong object, is dropped.
  */
-function usablePart(raw: PerceptionModelOutput['guide'], objects: { box2d: Box }[]): SpatialPart | null {
+/** The guide's part, with how surely it can be told apart from similar neighbours (unknown = POSSIBLE). */
+function usableGuide(raw: PerceptionModelOutput['guide'], objects: { box2d: Box }[]): ObservationResult['guide'] {
+  const part = usablePart(raw, objects);
+  return part && { ...part, certainty: raw?.certainty === 'CLEAR' ? 'CLEAR' : 'POSSIBLE' };
+}
+
+function usablePart(raw: PerceptionModelOutput['guide'] | NonNullable<PerceptionModelOutput['mistake']>['where'], objects: { box2d: Box }[]): SpatialPart | null {
   const box = raw && raw.target.trim() ? validBox(raw.box2d) : null;
   if (!raw || !box) return null;
   const cy = (box[0] + box[2]) / 2;
@@ -210,7 +216,7 @@ export function decide(
       observedState: raw.observedState.trim(),
       change,
       // Only while the person still has to act; never while a mistake or readiness is being confirmed.
-      guide: candidate === 'NOT_STARTED' || candidate === 'IN_PROGRESS' ? usablePart(raw.guide, highlights) : null,
+      guide: candidate === 'NOT_STARTED' || candidate === 'IN_PROGRESS' ? usableGuide(raw.guide, highlights) : null,
       memory: {
         stepId: step.id,
         observations: (previous?.observations ?? 0) + 1,

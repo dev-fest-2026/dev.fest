@@ -59,7 +59,8 @@ export type ObservationPhase = (typeof OBSERVATION_PHASES)[number];
  * CONFIRM = a mistake seen once needs another look; PERIODIC = nothing seen for a while;
  * MOVING = the scene keeps moving, so a look is taken anyway; MANUAL = the person asked.
  */
-export const OBSERVE_TRIGGERS = ['CHANGE', 'CONFIRM', 'PERIODIC', 'MOVING', 'MANUAL'] as const;
+// START: the first look of a new step (its guidance should not wait for the normal gap).
+export const OBSERVE_TRIGGERS = ['CHANGE', 'CONFIRM', 'PERIODIC', 'MOVING', 'MANUAL', 'START'] as const;
 export type ObserveTrigger = (typeof OBSERVE_TRIGGERS)[number];
 
 /** KNOWN = one of the step's common mistakes; PREMATURE = a later step's action already done. */

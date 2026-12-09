@@ -1,6 +1,7 @@
 import type { ObservationPhase, ObservationResult, ObserveTrigger, PreviousFrame, StepMemory } from '@guidelens/shared';
 import { changedShare, localMotion, motion, tolerantChangedShare, type Thumb } from './change';
 import { EvidenceBuffer } from './evidence';
+import { agrees } from './guidance/rules';
 import { nextLook, type LookSettings } from './schedule';
 
 /**
@@ -89,6 +90,10 @@ export class Heartbeat {
   /** Looks in a row that brought nothing new: periodic looks back off while it grows. */
   private repeats = 0;
   private sceneMatches: boolean | null = null;
+  /** Looks answered on this step, and the last guide (a new guide gets one quick follow-up look). */
+  private looks = 0;
+  private lastGuide: ObservationResult['guide'] = null;
+  private guidePending = false;
 
   constructor(
     private stepId: string,
@@ -119,6 +124,9 @@ export class Heartbeat {
     this.memory = null;
     this.phase = undefined;
     this.repeats = 0;
+    this.looks = 0;
+    this.lastGuide = null;
+    this.guidePending = false;
     this.observed = this.previous;
     this.evidence.clear(this.previous);
   }
@@ -183,6 +191,8 @@ export class Heartbeat {
         repeats: this.repeats,
         phase: this.phase,
         actionEnded: this.settledAt > this.lastLookAt,
+        stepStart: this.looks === 0,
+        guidePending: this.guidePending,
       },
       this.settings,
     );
@@ -251,6 +261,10 @@ export class Heartbeat {
       this.observed = snapshot;
       this.memory = result.memory;
       this.phase = result.phase;
+      this.looks++;
+      // One follow-up per new guide: an answer to a follow-up never asks for another.
+      this.guidePending = !!result.guide && !agrees(this.lastGuide, result.guide) && trigger !== 'CONFIRM';
+      this.lastGuide = result.guide;
       this.sceneMatches = null; // the next sample reports whether the picture still matches
       this.deps.onResult(result);
     } catch (error) {
