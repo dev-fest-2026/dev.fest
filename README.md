@@ -1,8 +1,20 @@
-# GuideLens — monorepo
+# GuideLens AI
 
-Camera-guided, step-by-step training for interns (MVP).
+**An AI coach that watches through the camera while you do a physical task, guides you step by step, catches mistakes, and checks each step before you move on.**
 
-**Status:** Phase 1 (foundations) done — login + roles, file storage, database schema, demo data. Next: Phase 2 (admin task editor + verified uploads).
+1. **Knowledge ingestion:** an instructor uploads a PDF manual. Gemini drafts the steps, each with checks a camera can verify. An expert reviews and publishes them.
+2. **Live guidance:** the learner points a phone or laptop camera at the work.
+   - Gemini Live reports the parts it sees, and a text judge decides what that means.
+   - Arrows, boxes and a red mistake marker are drawn on the parts, and voice gives short instructions. Graphics follow the part between looks.
+   - A second model (Flash Lite) confirms "looks done" and mistakes before anything is said.
+3. **Verification:** "Check my step" sends a sharp photo to Gemini Flash. A rule engine approves the step, rejects it, or asks for manual checks, and only an approval moves the learner on.
+
+Built on Google: Gemini (Flash, Flash Lite, Live), Cloud Run, Cloud SQL, Cloud Storage, Secret Manager and Firebase Hosting.
+
+- Architecture, demonstrated results and limitations: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (§11–14).
+- Deployment: [deploy/README.md](deploy/README.md).
+
+**Status (2026-12-09):** working end-to-end prototype. Firestore and Firebase Auth are planned and not built; data is on Cloud SQL Postgres (ARCHITECTURE.md §11).
 
 | Part | Tech | Path | Port |
 |---|---|---|---|

@@ -286,9 +286,10 @@ Principle: **ingestion defines what should happen; the heartbeat decides when to
 | Job | Model | Mode | Called by | Output |
 |---|---|---|---|---|
 | Manual → workflow | Gemini Flash (Pro if quality is insufficient on the demo manual) | single call, structured output, PDF input | API ingestion | `WorkflowDraft` |
-| Frame observation (guidance) | Gemini Flash(-Lite if latency demands) | structured output, low thinking budget | API guidance | `ObservationResult` |
-| Step verification (judge) | Gemini Flash | structured output, higher thinking budget, temperature 0 | API verification | `VerificationResult` |
-| Voice conversation | Gemini Live (native audio) | WebSocket from browser, ephemeral token | Client voice adapter | audio; no state-changing tools |
+| Frame observation, stage 1 (what is seen) | Gemini Live (`gemini-3.8-live`, default observer) or Gemini 3.5 Flash Lite (`/observe`, confirmations and fallback) | structured parts report, evidence before state, no expected result in the prompt | browser (Live, ephemeral token) / API (`/observe`) | `PartsReport` |
+| Frame observation, stage 2 (judge) | Gemini 3.5 Flash Lite, text only, cached per state | structured output, temperature 0 | API (`judgeParts`) | criteria, mistakes, guide → `decide()` → `ObservationResult` |
+| Step verification (judge) | Gemini 3.5 Flash (Flash Lite when busy), 1280 px photo | structured output, temperature 0 | API verification | `VerificationResult` |
+| Voice | browser `speechSynthesis` (Gemini Live voice not used) | — | client voice adapter | speech; no state-changing tools |
 
 Exact model ids and quotas must be confirmed in the team's Google Cloud project; they live in one config file in the Gemini gateway.
 
@@ -486,42 +487,71 @@ Explicitly **not** used: vector DB, Document AI, BigQuery, Pub/Sub/queues, Redis
 
 ## 11. Limitations and risks
 
-- **Verification ceiling:** only visually observable criteria (object presence, count, position, orientation, visible outcome). Torque, hidden fasteners, internal defects → manual checks.
-- **Latency:** observe ≈ 1–3 s per call; guidance is "periodic", not continuous tracking. Overlays can drift when the camera moves; they expire on motion.
-- **Generated workflow quality** depends on the manual; expert review is mandatory before publish.
-- **Live API externally-triggered speech** is unverified — fallback built in from the start.
-- **Cost/quota:** change detection + single in-flight request + ~3 s interval bound calls to ≤20/min/user; set Gemini quotas (budget alerts don't stop spend).
-- **Firestore migration** is late in the plan; if it slips, demo runs on Postgres — this violates the competition requirement, so it must be time-boxed and started by day 3.
-- **Security for prototype:** ephemeral Live tokens, key in Secret Manager, signed URLs for media; no fine-grained Firestore rules needed because only the API touches Firestore.
+Measured on the prototype (December 2026). The evidence is in §14.
+
+- **Verification ceiling:** only visually observable criteria can be checked: presence, count, position, orientation and visible outcome. Torque, hidden fasteners and internal defects go to manual checks.
+- **Tiny parts:** the regular looks (Live, and Flash Lite on a 640 px frame) often cannot see small parts such as a crystal or an SMD LED. "Check my step" uses a 1280 px photo and does see them. A look that cannot see a part now counts as inconclusive rather than "not done" (§14).
+- **Latency depends on Gemini's load.** On a normal day:
+  - a Live report takes 2–3 s, plus the judge (1.5–3 s, or 0 when cached);
+  - a Flash Lite look takes about 5 s;
+  - a check takes 6–10 s.
+
+  On 2026-12-09 evening, Flash Lite returned 503 on about half its calls and took 5–11 s otherwise. Our own retries and timeouts no longer multiply such delays: looks fail fast and are not retried, and a hanging Flash check hands over to Flash Lite after 25 s. A faster model cannot be substituted: `gemini-2.5-flash-lite` is closed to new users.
+- **Overloaded Gemini (no in-app fix):** when Flash Lite is down, the Live judge is down too (it uses Flash Lite), and guidance pauses until Gemini recovers. Approval still works through the Flash check.
+- **Guidance is periodic, not continuous tracking.** Graphics follow a moving part locally between looks (`flow.ts`). After a large camera move they wait for the next look.
+- **Quotas:** the free tier allows about 500 Flash Lite calls a day (one 4-minute video run uses 40–60) and 20 Flash calls (checks). Live has no daily cap, but a 65K tokens-per-minute limit, which means 3–4 users at once.
+- **Generated workflow quality** depends on the manual. An expert must review the steps before publishing.
+- **Data and login are not on Firebase yet.** The deployed app uses Cloud SQL Postgres and the app's own email/password sessions. Firestore and Firebase Auth remain planned (§2). Cloud Storage, Cloud Run, Secret Manager and Firebase Hosting are in use.
 
 ---
 
-## 12. Implementation status and build order
+## 12. Implementation status
 
-| Area | Built | To change | To build |
-|---|---|---|---|
-| Monorepo, shared Zod | ✔ | extend schemas | — |
-| Tasks/steps editor, draft→publish | ✔ | criteria editors, publish rule | — |
-| Media upload + checks | ✔ (image/video) | add pdf | — |
-| Camera + quality gate | ✔ | overlay usage | — |
-| Attempts/resume/submissions | ✔ (advance only on approval, `completedAt`) | — | — |
-| Ingestion (PDF → workflow) | — | — | ✔ |
-| Gemini gateway | ✔ | — | — |
-| Verification judge + rule engine | ✔ ("Check my step", manual confirmations) | tune on photo set | — |
-| Observation (prompt, `decide()`, contract) | ✔ `POST /attempts/:id/observe`, request budget (`GEMINI_CALL_BUDGET`) | live finger test (docs/visual-perception/LIVE-TEST.md) | — |
-| Heartbeat / overlays | ✔ `apps/web/src/components/live/heartbeat.ts` (hybrid triggers, single flight, generations, error back-off, pause on check/speech/hidden tab; tests H1–H7), boxes with labels only while the picture matches the analysed frame (`overlay.ts`) | live run | arrows |
-| Voice adapter (Live + fallback) | ✔ `speechSynthesis` port (`voice.ts`: interrupt/queue, no repeat within 20 s, on/off, captions = on-screen text) | live run | 🚩 Gemini Live port, Sinhala/Tamil |
-| Report | — | — | ✔ |
-| Firebase Auth / Firestore / GCS / Cloud Run | — | replace infra | ✔ |
-| Vision evaluation script (FAR, false corrections, latency) | ✔ `scripts/eval-vision.mjs` | — | photo sets |
-| Video ingestion | — | — | PHASE 2 |
+| Area | Status |
+|---|---|
+| Knowledge ingestion (PDF → draft steps, expert review, publish) | ✔ Gemini 3.5 Flash, Zod-validated, status saved and polled |
+| Workflow editor (steps, criteria, manual checks, media) | ✔ |
+| Attempts, resume, step progression (advances only on an approved check) | ✔ |
+| Camera, quality gate, heartbeat (change-driven looks, single flight, pauses) | ✔ |
+| Observer: Gemini Live (default) plus Flash Lite confirmations, cross-check every 15 s, fallback | ✔ (`?observer=live`; `heartbeat` = Flash Lite only) |
+| Two-stage look (parts report → text judge) with deterministic mistake priority | ✔ |
+| Spatial guidance: boxes, arrows, markers, red mistake marker, local point tracking | ✔ (canvas, `components/live/guidance/`) |
+| Verification judge plus rule engine ("Check my step", manual confirmations) | ✔ |
+| Voice (`speechSynthesis`: queue, no repeats, captions) | ✔; Gemini Live voice not built |
+| Completion report | Partial: "Task complete" screen only, no per-step report |
+| Deployment: Cloud Run, Cloud SQL, Cloud Storage, Secret Manager, Firebase Hosting | ✔ `deploy/deploy.sh` (§13) |
+| Firestore and Firebase Auth | ✗ planned |
+| Video ingestion | Phase 2 |
 
-**Order (Dec 6–10):**
-1. Fix progression + extend step schema + criteria editor.
-2. Gemini gateway + verification judge + rule engine on submitted photos ("Check my step").
-3. PDF upload + ingestion → editor.
-4. Heartbeat + observe + overlays + voice (TTS first, Live second).
-5. Firebase Auth/Firestore/GCS port + Cloud Run deploy (time-boxed, starts no later than Dec 8).
-6. Report + FAR test set (correct / incorrect / insufficient evidence × lighting/angle).
+## 13. Deployment
 
-Steps 1–2 and 3 can run in parallel across the team; 4 depends on 2; 5 is independent of 3–4 behind the repository seam.
+The steps and limits are in [deploy/README.md](../deploy/README.md).
+
+```
+Browser ──► Firebase Hosting (one domain)
+              ├─ /api/** ──► Cloud Run guidelens-api (NestJS) ──► Cloud SQL Postgres · Cloud Storage · Gemini API
+              └─ **      ──► Cloud Run guidelens-web (Next.js standalone)
+Browser ──► Gemini Live API directly (short-lived token issued by the api)
+```
+
+- One domain, so the session cookie is first-party. Hosting forwards only `__session`, which is why the api runs with `SESSION_COOKIE_NAME=__session`.
+- Secrets (Gemini key, database password, Cloud Storage HMAC keys, demo password) are kept in Secret Manager and mounted into Cloud Run.
+- Migrations run when the api starts. Demo users are created by a Cloud Run job (`guidelens-seed`).
+- Hosting proxies a request for at most 60 s. Manual generation can take longer, so the web app then follows the saved status.
+
+## 14. Evaluation evidence (what was demonstrated)
+
+All of these runs were driven end to end through the real app, using headless Chrome on a recorded video at natural speed. The full logs are in [spatial-guidance/README.md](spatial-guidance/README.md) §21–22.
+
+| Run | Input | Result |
+|---|---|---|
+| Arduino run 3 | Nano assembly video, 11 steps | Step 1 approved 8.5 s after the part was placed. Verify correctly rejected an early "ready" caused by an intro shot of the finished board. |
+| Arduino run 5 | Same video, Live + Flash Lite | Steps 1–2 approved in the 2-minute video. When Flash Lite failed (503), Live answered and guidance continued. No false mistakes and no wrong arrows. |
+| Arduino runs 6–8 | Slower 218 s video with a camera rotation | Gemini was degraded (503s, 5–11 s answers): 1–2 steps per run. This exposed and fixed two problems: Flash Lite, blind to a tiny part, cancelled Live's "looks done"; and our retries stretched slow calls up to about 73 s (looks) and about 3 min (checks). |
+| Finger tests (runs 1–3, real camera) | Raise and fold fingers | Part-level arrows, the red wrong-finger marker with deterministic priority, and two-look confirmation. |
+
+**Not yet demonstrated:**
+- A wrong placement in the Arduino video (the red marker on a real object).
+- A full 11-step run in one session.
+- A real-camera Arduino run.
+- A false-acceptance-rate measurement on a photo set.

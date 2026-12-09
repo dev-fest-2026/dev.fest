@@ -1,4 +1,6 @@
-# Architecture changes (proposed, not merged)
+# Architecture changes (accepted)
+
+> **Accepted 2026-12-09:** merged into `development` with `experiment/spatial-guidance`. Current state: ARCHITECTURE.md §7.1, §11–14. The text below is kept as history.
 
 > Status: **proposed**. These changes exist only on `experiment/combined-perception`, not on
 > `development`. [ARCHITECTURE.md](ARCHITECTURE.md) stays the description of `development`. When this
