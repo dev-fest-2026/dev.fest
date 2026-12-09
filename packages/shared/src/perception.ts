@@ -157,6 +157,63 @@ export const perceptionModelSchema = z.object({
 export type PerceptionModelOutput = z.infer<typeof perceptionModelSchema>;
 
 /**
+ * A look has two stages (docs/spatial-guidance §20). Stage 1 sees the frame but not the step: it
+ * reports each part's visible state, evidence first, so an expected result cannot turn into a seen
+ * one. Stage 2 judges the step from that report as text, without the image. The server merges both
+ * into a PerceptionModelOutput, so decide() and the client are unchanged.
+ */
+export const partsReportSchema = z.object({
+  visibility: perceptionModelSchema.shape.visibility,
+  activity: perceptionModelSchema.shape.activity,
+  objects: perceptionModelSchema.shape.objects,
+  parts: z
+    .array(
+      z.object({
+        object: z.string().describe("The required object it belongs to, exactly as given."),
+        part: z
+          .string()
+          .describe("Its name; similar parts side by side by anatomy or order (e.g. 'ring finger', 'second screw from the top')."),
+        evidence: z.string().describe("Where it is in the frame and what is visible. Written before the state."),
+        state: z.string().describe("Its visible state in one or two plain words (e.g. extended, folded, open, attached, loose)."),
+        sure: z.boolean().describe("false if hidden, blurred, or it could be a neighbouring similar part."),
+        point: z.array(z.number()).nullable().describe("[y, x] 0-1000 on the part itself, not a box corner."),
+        box2d: z.array(z.number()).nullable().describe("[ymin, xmin, ymax, xmax] 0-1000, tight around this part only."),
+      }),
+    )
+    .describe("Every distinct part of each visible required object whose state can change."),
+  change: z
+    .string()
+    .nullable()
+    .describe("The action visible across the earlier frames and the current frame, or null if none or no earlier frames."),
+});
+export type PartsReport = z.infer<typeof partsReportSchema>;
+
+/** A part from the part report and the movement it needs (stage 2 names it; the server places it). */
+const partActionSchema = z.object({
+  target: z.string().describe("A part exactly as named in the part report, or a required object."),
+  motion: z.enum(GUIDE_MOTIONS).describe("The movement it needs."),
+});
+
+/** Stage 2: the step judged from the part report alone (no image). */
+export const judgeModelSchema = z.object({
+  criteria: perceptionModelSchema.shape.criteria,
+  stepStarted: perceptionModelSchema.shape.stepStarted,
+  mistake: perceptionModelSchema.shape.mistake
+    .unwrap()
+    .omit({ where: true })
+    .extend({
+      where: partActionSchema.nullable().describe("The wrong part and the movement that fixes it, or null."),
+    })
+    .nullable()
+    .describe("Only an actual mistake. Unfinished work is not a mistake: use null."),
+  viewRequest: perceptionModelSchema.shape.viewRequest,
+  guide: partActionSchema
+    .nullable()
+    .describe("The one part to act on next, or null if the result is reached or that part is not in the report."),
+});
+export type JudgeModelOutput = z.infer<typeof judgeModelSchema>;
+
+/**
  * What the heartbeat remembers about the current step between observations. Small, sent as text
  * to the model (action recognition from state changes) and used to confirm a finding over
  * consecutive frames. The server returns the updated memory; the client sends it back next time.

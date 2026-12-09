@@ -1,6 +1,6 @@
 import type { ObservationResult } from '@guidelens/shared';
 import { describe, expect, it } from 'vitest';
-import { agrees, guidanceScene, guideShown, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR, type Guide } from './rules';
+import { agrees, guidanceScene, guideShown, MISTAKE_ANCHOR, parentFor, placeScene, TARGET_ANCHOR, type Guide } from './rules';
 
 const guide: NonNullable<ObservationResult['guide']> = { target: 'Left panel', box2d: [200, 100, 600, 300], point: [400, 200], motion: 'MOVE', goal: [400, 600], certainty: 'POSSIBLE' };
 const obs = (over: Partial<ObservationResult> = {}): ObservationResult => ({
@@ -75,6 +75,21 @@ describe('visual correction', () => {
     const after = guidanceScene(obs({ phase: 'IN_PROGRESS', mistake: null }), true);
     expect(after.some((p) => p.tone === 'wrong')).toBe(false);
     expect(after[0]).toMatchObject({ anchor: TARGET_ANCHOR });
+  });
+});
+
+describe('which object a part is followed through', () => {
+  const objects = [
+    { label: 'Table', box2d: [0, 0, 1000, 1000] as [number, number, number, number] },
+    { label: 'Hand', box2d: [200, 200, 800, 600] as [number, number, number, number] },
+  ];
+  it('the smallest object holding the part centre', () => {
+    expect(parentFor([300, 300, 400, 350], objects)).toBe('Hand');
+    expect(parentFor([300, 700, 400, 750], objects)).toBe('Table');
+  });
+  it('none when the part is (nearly) the object itself or outside every object', () => {
+    expect(parentFor([210, 210, 790, 590], [objects[1]!])).toBeNull();
+    expect(parentFor([900, 900, 950, 950], [objects[1]!])).toBeNull();
   });
 });
 

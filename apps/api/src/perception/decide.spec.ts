@@ -339,6 +339,15 @@ describe('decide: mistake location (advisory)', () => {
     expect(second!.guide).toBeNull();
   });
 
+  it('two looks at the same wrong part agree even with different labels; a different part does not', () => {
+    const known = { ...wrong, kind: 'KNOWN' as const, mistakeId: 'x1' };
+    const [first, second] = run([frame({ mistake: known }), frame({ mistake: wrong })]);
+    expect(first!.memory.streak?.key).toBe('PART:middle finger');
+    expect(second!.phase).toBe('MISTAKE');
+    const other = { ...wrong, where: { ...where, target: 'ring finger' } };
+    expect(run([frame({ mistake: wrong }), frame({ mistake: other })])[1]!.phase).not.toBe('MISTAKE');
+  });
+
   it('is null when it cannot be drawn or lies off the step objects', () => {
     const off = { ...wrong, where: { ...where, box2d: [0, 900, 50, 1000], point: [20, 950] } };
     expect(run([frame({ mistake: off }), frame({ mistake: off })])[1]!.mistake!.where).toBeNull();

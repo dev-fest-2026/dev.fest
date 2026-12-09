@@ -437,3 +437,44 @@ by the hand's size; MediaPipe landmarks as ground truth, 2.5 s answer delay):
 Via the parent the part is never refused and is shown far more often at the same median error; the
 p90 grows when the part itself moves relative to the parent (the action), so its graphic should hide
 once the part moves and wait for the next look.
+
+## 20. Two-stage look and parent anchors (built 2026-12-09, from §19)
+
+**Look = two Gemini calls (Flash Lite, `analyse.ts`):**
+1. *Part report* (image, `PARTS_SYSTEM_INSTRUCTION`): the frame and earlier keyframes with the
+   required object names only - no instruction, expected result, reference images or earlier
+   description. Each part of each object: evidence first, then state, `sure`, point and box.
+   Similar parts are identified by order from a distinctive one; a part only partly in a state is not in it.
+2. *Judge* (text only, `JUDGE_SYSTEM_INSTRUCTION`): the step, criteria, mistakes and the previous
+   part states, judged from the report alone; a part not reported or not sure is NOT_VISIBLE.
+   Targets are named, never placed: `mergeLook` takes boxes and points from stage 1. A target is
+   CLEAR only when it is a whole object or its object's only reported part.
+
+The merged answer is the old `PerceptionModelOutput`, so decide(), verification, progression and the
+client contract are unchanged. `observedState` (and the memory sent back next look) is now the part
+states, not the model's prose, so a wrong description can no longer lock itself in.
+
+Stage 2 is cached by step, the states in report order, change and visibility: an unchanged scene
+costs one call per look. Clip replay: 1.33 calls per look (1.94 before the state-order key).
+
+A mistake located on a part is confirmed by two looks naming the same part (`PART:<target>` streak)
+even when the label changes (KNOWN / PREMATURE / UNEXPECTED alternate between looks); still two looks.
+
+**Parent anchors (`anchors.ts seedWithin`, `rules.ts parentFor`):** the guide and red marker sit on
+the smallest tracked object holding the part's centre and move and scale with it. A part is refused
+or dropped when its 8x8 patch differs by more than 0.12 from the analysed frame (it moved during
+Gemini's delay, or since). Clips: index finger shown 91% vs 63% direct, p90 error 3.0% width.
+
+**Results:**
+
+| Check | Result |
+|---|---|
+| Run 2 photos, 13 cases x 2 (pass / wrong finger / not yet) | 26/26: wrong finger flagged on the right finger; not-yet guide on the right finger |
+| Clip 2 replay, thumb step, 15 looks | thumb RAISE guide while folded; ready when raised; raised index -> red "index finger LOWER" confirmed on the 2nd look and held |
+| Browser, clip 2 as camera | thumb "raise" box and arrow drawn on the folded thumb |
+| Latency | median 3.4 s per look (two calls), max 6.1 s |
+
+Open: Flash Lite's per-minute limit was hit once in the browser run before the cache (looks every
+3-5 s, two calls each); a daily cap of 500 calls is about 375 looks at 1.33 calls. Two wrong parts
+at once alternate targets and do not confirm. The Live observer still uses the single-call prompt
+(40/50 in §19); its `/observe` fallback uses the two-stage look. A person-driven run is next.

@@ -11,6 +11,11 @@
  * An anchor is lost, and `get` returns null, when too few of its points survive or it leaves the
  * picture. Nothing re-acquires it locally: the next Gemini answer seeds it again. Task-agnostic: an
  * anchor is a box and a set of points, never a finger or a screw.
+ *
+ * A small, plain part (a finger, a screw) often has too little texture to follow. `seedWithin` puts it
+ * on a parent anchor instead (the hand, the panel): it moves and scales with the parent, and is given
+ * up when its own patch stops looking like it did (the part itself moved, which is the action) or the
+ * parent is lost (§20).
  */
 import { goodFeatures, pyramid, trackLK, type Gray, type Pt } from './flow';
 import type { GridBox } from './scene';
@@ -21,6 +26,8 @@ export const TRACK_H = 120;
 export interface AnchorOptions {
   /** Points followed per anchor. */
   maxPoints: number;
+  /** A part on a parent is given up when its patch differs from the seeded one by more than this (0–1). */
+  partChange: number;
   /** Fewer surviving points than this (or than minShare of the seeded ones) and the anchor is lost. */
   minPoints: number;
   minShare: number;
@@ -33,6 +40,7 @@ export interface AnchorOptions {
 
 export const DEFAULT_ANCHOR_OPTIONS: AnchorOptions = {
   maxPoints: 30,
+  partChange: 0.12,
   minPoints: 4,
   minShare: 0.3,
   historyMs: 10_000,
@@ -60,6 +68,19 @@ interface Anchor {
   origin: GridBox;
 }
 
+/** A part that moves with its parent anchor: offset and size in units of the parent's width. */
+interface Part {
+  parent: string;
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+  origin: GridBox;
+  patch: Float32Array;
+}
+
+const PATCH = 8;
+
 interface Sample {
   t: number;
   data: Uint8ClampedArray;
@@ -71,11 +92,20 @@ const median = (v: number[]) => {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 };
 
+/** Mean absolute difference of two mean-removed patches, 0–1. */
+export function patchChange(a: Float32Array, b: Float32Array): number {
+  if (a.length !== b.length || !a.length) return 1;
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += Math.abs(a[i]! - b[i]!);
+  return s / a.length / 255;
+}
+
 export class AnchorTracker {
   private readonly opts: AnchorOptions;
   private samples: Sample[] = [];
   private last: Gray[] | null = null;
   private anchors = new Map<string, Anchor>();
+  private parts = new Map<string, Part>();
   /** Increases with every sample, so a renderer knows when anchors may have moved. */
   version = 0;
 
@@ -93,6 +123,10 @@ export class AnchorTracker {
     const pyr = pyramid(this.gray(data), this.opts.levels);
     if (this.last) for (const [id, a] of this.anchors) if (!this.step(a, this.last, pyr)) this.anchors.delete(id);
     this.last = pyr;
+    for (const [id, part] of this.parts) {
+      const box = this.partBox(part);
+      if (!box || patchChange(part.patch, this.patch(data, box)) > this.opts.partChange) this.parts.delete(id);
+    }
     this.version++;
     this.samples.push({ t, data });
     while (this.samples.length && this.samples[0]!.t < t - this.opts.historyMs) this.samples.shift();
@@ -127,7 +161,49 @@ export class AnchorTracker {
     return true;
   }
 
+  /**
+   * Place part `id` on the parent anchor `parentId`, seeded from the same answer: `box` is in the
+   * frame captured at `capturedAt`, like the parent's origin. False when the parent is not followed,
+   * or the part no longer looks as it did in that frame (it moved during Gemini's delay).
+   */
+  seedWithin(id: string, parentId: string, box: GridBox, capturedAt: number): boolean {
+    this.parts.delete(id);
+    const p = this.anchors.get(parentId);
+    const latest = this.samples.at(-1);
+    const i = this.closest(capturedAt);
+    if (!p || !latest || i < 0) return false;
+    const [y0, x0, y1, x1] = box.map((v) => Math.min(1000, Math.max(0, v))) as GridBox;
+    const [py0, px0, py1, px1] = p.origin;
+    const pw = ((px1 - px0) / 1000) * this.w;
+    if (pw < 2 || x1 <= x0 || y1 <= y0) return false;
+    const px = (v: number) => (v / 1000) * this.w;
+    const py = (v: number) => (v / 1000) * this.h;
+    const part: Part = {
+      parent: parentId,
+      ox: (px((x0 + x1) / 2) - px((px0 + px1) / 2)) / pw,
+      oy: (py((y0 + y1) / 2) - py((py0 + py1) / 2)) / pw,
+      w: (px(x1) - px(x0)) / pw,
+      h: (py(y1) - py(y0)) / pw,
+      origin: [y0, x0, y1, x1],
+      patch: new Float32Array(0),
+    };
+    const now = this.partBox(part);
+    if (!now) return false;
+    part.patch = this.patch(this.samples[i]!.data, { x0: px(x0), y0: py(y0), x1: px(x1), y1: py(y1) });
+    if (patchChange(part.patch, this.patch(latest.data, now)) > this.opts.partChange) return false;
+    this.parts.set(id, part);
+    return true;
+  }
+
   get(id: string): AnchorState | null {
+    const part = this.parts.get(id);
+    if (part) {
+      const box = this.partBox(part);
+      const p = this.anchors.get(part.parent);
+      if (!box || !p) return null;
+      const g = (v: number, size: number) => Math.min(1000, Math.max(0, (v / size) * 1000));
+      return { box: [g(box.y0, this.h), g(box.x0, this.w), g(box.y1, this.h), g(box.x1, this.w)], origin: part.origin, confidence: p.pts.length / p.seeded };
+    }
     const a = this.anchors.get(id);
     if (!a) return null;
     const g = (v: number, size: number) => Math.min(1000, Math.max(0, (v / size) * 1000));
@@ -140,11 +216,38 @@ export class AnchorTracker {
 
   drop(id: string): void {
     this.anchors.delete(id);
+    this.parts.delete(id);
   }
 
   clear(): void {
     this.anchors.clear();
+    this.parts.clear();
     this.version++;
+  }
+
+  /** A part's box now, in tracker pixels, from its parent's position and size. */
+  private partBox(part: Part): { x0: number; y0: number; x1: number; y1: number } | null {
+    const p = this.anchors.get(part.parent);
+    if (!p) return null;
+    const cx = p.cx + part.ox * p.w;
+    const cy = p.cy + part.oy * p.w;
+    const hw = (part.w * p.w) / 2;
+    const hh = (part.h * p.w) / 2;
+    if (cx < 0 || cx > this.w || cy < 0 || cy > this.h) return null;
+    return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
+  }
+
+  /** The box's look as PATCH×PATCH grey values, mean removed (light changes do not count). */
+  private patch(data: Uint8ClampedArray, b: { x0: number; y0: number; x1: number; y1: number }): Float32Array {
+    const out = new Float32Array(PATCH * PATCH);
+    for (let j = 0; j < PATCH; j++)
+      for (let i = 0; i < PATCH; i++) {
+        const x = Math.min(this.w - 1, Math.max(0, Math.round(b.x0 + ((i + 0.5) / PATCH) * (b.x1 - b.x0))));
+        const y = Math.min(this.h - 1, Math.max(0, Math.round(b.y0 + ((j + 0.5) / PATCH) * (b.y1 - b.y0))));
+        out[j * PATCH + i] = data[y * this.w + x]!;
+      }
+    const mean = out.reduce((s, v) => s + v, 0) / out.length;
+    return out.map((v) => v - mean);
   }
 
   private gray(data: Uint8ClampedArray): Gray {

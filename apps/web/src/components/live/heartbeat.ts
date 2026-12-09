@@ -26,7 +26,7 @@ export const SAMPLE_MS = 400;
 export const backoffMs = (failures: number) => Math.min(15_000, 3_000 * 2 ** Math.min(failures, 3));
 
 /** Streak keys of a mistake the server saw but has not confirmed yet (decide.ts). */
-const UNCONFIRMED_MISTAKE = /^(KNOWN|PREMATURE|UNEXPECTED|VIOLATED):/;
+const UNCONFIRMED_MISTAKE = /^(KNOWN|PREMATURE|UNEXPECTED|VIOLATED|PART):/;
 const needsConfirmation = (memory: StepMemory | null) =>
   !!memory?.streak && !memory.streak.confirmed && UNCONFIRMED_MISTAKE.test(memory.streak.key);
 

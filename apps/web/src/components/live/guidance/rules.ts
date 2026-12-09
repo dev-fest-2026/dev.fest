@@ -12,7 +12,7 @@
  *   the red graphics go with it.
  */
 import type { GuideMotion, ObservationResult, SpatialPart } from '@guidelens/shared';
-import type { GridPoint, Primitive, Scene } from './scene';
+import type { GridBox, GridPoint, Primitive, Scene } from './scene';
 import { highlightsScene } from './scene';
 
 export type Guide = SpatialPart;
@@ -89,6 +89,21 @@ export function guidanceScene(obs: ObservationResult, showGuide: boolean): Scene
  * Ties primitives to anchors only where one is tracked; the others become static, and a static
  * graphic is shown only while the picture still matches the analysed frame. Badges always show.
  */
+/**
+ * The object a small part sits in (its centre inside the object's box), smallest first, so the part
+ * can be followed through it (anchors.ts seedWithin). null when the part is the object itself or lies
+ * in none of them.
+ */
+export function parentFor(part: GridBox, objects: { label: string; box2d: GridBox }[]): string | null {
+  const area = (b: GridBox) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+  const cy = (part[0] + part[2]) / 2;
+  const cx = (part[1] + part[3]) / 2;
+  const holders = objects
+    .filter((o) => cy >= o.box2d[0] && cy <= o.box2d[2] && cx >= o.box2d[1] && cx <= o.box2d[3] && area(part) < 0.8 * area(o.box2d))
+    .sort((a, b) => area(a.box2d) - area(b.box2d));
+  return holders[0]?.label ?? null;
+}
+
 export function placeScene(scene: Scene, tracked: (anchor: string) => boolean, pictureMatches: boolean): Scene {
   return scene.flatMap((p): Primitive[] => {
     if (p.kind === 'badge') return [p];

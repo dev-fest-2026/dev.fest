@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import type {
+  JudgeModelOutput,
   ObservationResult,
   ObserveStepInput,
   PublicUser,
@@ -37,6 +38,8 @@ export class PerceptionService {
   private readonly logger = new Logger(PerceptionService.name);
   /** One observation at a time per attempt; an overlapping tick is refused, not queued. */
   private readonly inFlight = new Set<string>();
+  /** Stage 2 judgements by their text input (analyse.ts): an unchanged scene is not judged twice. */
+  private readonly judgeCache = new Map<string, JudgeModelOutput>();
 
   constructor(
     private readonly attempts: AttemptsService,
@@ -102,6 +105,7 @@ export class PerceptionService {
         await referenceImages(context, this.media, this.mediaService),
         input.memory,
         earlier,
+        this.judgeCache,
       );
     } catch (error) {
       throw toHttpError(error);

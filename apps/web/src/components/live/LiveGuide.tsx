@@ -23,7 +23,7 @@ import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { GuidanceLayer } from './guidance/GuidanceLayer';
-import { agrees, guidanceScene, guideShown, MISTAKE_ANCHOR, placeScene, TARGET_ANCHOR } from './guidance/rules';
+import { agrees, guidanceScene, guideShown, MISTAKE_ANCHOR, parentFor, placeScene, TARGET_ANCHOR } from './guidance/rules';
 import type { GridBox } from './guidance/scene';
 import { useAnchors } from './guidance/useAnchors';
 import { lookSettingsFor } from './observer';
@@ -146,9 +146,16 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
     if (tracker) {
       tracker.clear();
       for (const h of observation.highlights) if (tracker.seed(h.label, h.box2d as GridBox, observedAt.current)) labels.add(h.label);
-      if (observation.guide && tracker.seed(TARGET_ANCHOR, observation.guide.box2d, observedAt.current)) labels.add(TARGET_ANCHOR);
+      // A part follows the object it sits in (a finger with the hand): small plain parts give the
+      // tracker too little to hold on to themselves (§20).
+      const objects = observation.highlights.filter((h) => labels.has(h.label)).map((h) => ({ label: h.label, box2d: h.box2d as GridBox }));
+      const seedPart = (id: string, box: GridBox) => {
+        const parent = parentFor(box, objects);
+        return parent ? tracker.seedWithin(id, parent, box, observedAt.current) : tracker.seed(id, box, observedAt.current);
+      };
+      if (observation.guide && seedPart(TARGET_ANCHOR, observation.guide.box2d)) labels.add(TARGET_ANCHOR);
       const wrong = observation.mistake?.where;
-      if (wrong && tracker.seed(MISTAKE_ANCHOR, wrong.box2d, observedAt.current)) labels.add(MISTAKE_ANCHOR);
+      if (wrong && seedPart(MISTAKE_ANCHOR, wrong.box2d)) labels.add(MISTAKE_ANCHOR);
     }
     setAnchored({ result: observation, labels, confirmed });
   }, [tracker, observation]);

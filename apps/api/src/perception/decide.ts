@@ -152,7 +152,10 @@ export function decide(
   let message = '';
   if (mistake) {
     candidate = 'MISTAKE';
-    key = `${mistake.kind}:${mistake.mistakeId ?? ''}`;
+    // Two looks naming the same wrong part agree even when they label the mistake differently
+    // (e.g. KNOWN, then PREMATURE): the part is what the red marker shows.
+    const part = raw.mistake?.where?.target?.trim().toLowerCase();
+    key = part ? `PART:${part}` : `${mistake.kind}:${mistake.mistakeId ?? ''}`;
     if (mistake.kind === 'UNEXPECTED') needed = n + 1;
     if (moving) needed += 1;
     message = mistake.fix;
