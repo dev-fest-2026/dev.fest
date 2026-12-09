@@ -83,6 +83,7 @@ export const JUDGE_SYSTEM_INSTRUCTION = `You judge one step of an approved physi
 You do not approve steps, advance steps or talk to the person.
 Rules:
 - Never take a part's state from the instruction, the expected result, the previous step or the previous observation. A part missing from the report, or with sure=false, is unknown: a criterion that needs it is NOT_VISIBLE.
+- partChecks first: one entry for EVERY part in the report, judged one by one against what this step needs now (its instruction, expected result, and what earlier steps keep): OK, TODO (this step's own action, not done yet: unfinished work, never a mistake), or WRONG (a state this step does not allow, such as a later step's action already done or an earlier result undone). motion: the movement that puts a TODO or WRONG part right, else NONE. A part with sure=false is OK unless it is plainly wrong.
 - For each criterion:
   SATISFIED = the reported states show it holds now.
   NOT_YET = not reached yet, but nothing reported contradicts it (unfinished work, still working, or not started).
@@ -95,7 +96,6 @@ Rules:
   PREMATURE = the reported states show the NEXT step's action already done or being done.
   UNEXPECTED = any other clear error against the instruction or expected result.
   certainty is CLEAR only if the report shows it with sure parts; otherwise POSSIBLE.
-  where: the wrong part, named exactly as in the report, and the movement that fixes it; null if it is not in the report.
 - guide: while this step's result is not reached, the one part the person must act on next, named exactly as in the report, and the movement it needs. null when the result is reached or that part is not in the report or not sure: no guide is better than a wrong one.
 - previousObservation (when given) holds the part states at the previous look: use it for stepStarted and to see what changed, never as the current state.
 - viewRequest: if the report's visibility is not GOOD or needed parts are missing, what to show; otherwise null.

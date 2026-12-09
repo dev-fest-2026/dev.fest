@@ -196,14 +196,22 @@ const partActionSchema = z.object({
 
 /** Stage 2: the step judged from the part report alone (no image). */
 export const judgeModelSchema = z.object({
+  partChecks: z
+    .array(
+      z.object({
+        part: z.string().describe("A part exactly as named in the report."),
+        status: z
+          .enum(["OK", "TODO", "WRONG"])
+          .describe("OK = as this step needs it now; TODO = this step's own action, not done yet; WRONG = in a state this step does not allow."),
+        motion: z.enum(GUIDE_MOTIONS).describe("For TODO or WRONG: the movement that puts it right; otherwise NONE."),
+      }),
+    )
+    .describe("One entry for EVERY part in the report, judged one by one before the criteria."),
   criteria: perceptionModelSchema.shape.criteria,
   stepStarted: perceptionModelSchema.shape.stepStarted,
   mistake: perceptionModelSchema.shape.mistake
     .unwrap()
     .omit({ where: true })
-    .extend({
-      where: partActionSchema.nullable().describe("The wrong part and the movement that fixes it, or null."),
-    })
     .nullable()
     .describe("Only an actual mistake. Unfinished work is not a mistake: use null."),
   viewRequest: perceptionModelSchema.shape.viewRequest,

@@ -160,7 +160,16 @@ export function mergeLook(seen: PartsReport, judged: JudgeModelOutput): Percepti
     if (!at || !at.sure) return null;
     return { target: at.target, point: at.point, box2d: at.box2d, motion: a.motion, goal: null, certainty: at.certainty };
   };
-  const where = judged.mistake ? place(judged.mistake.where) : null;
+  // The red marker goes on a part the judge called WRONG part by part. With several wrong at once
+  // the same one is always chosen (by name), so consecutive looks agree and the two-look
+  // confirmation can complete; once it is fixed, the next one is marked.
+  const where = judged.mistake
+    ? (judged.partChecks
+        .filter((c) => c.status === 'WRONG')
+        .sort((a, b) => norm(a.part).localeCompare(norm(b.part)))
+        .map((c) => place({ target: c.part, motion: c.motion }))
+        .find((p) => p !== null) ?? null)
+    : null;
   return {
     visibility: seen.visibility,
     objects: seen.objects,
@@ -170,7 +179,11 @@ export function mergeLook(seen: PartsReport, judged: JudgeModelOutput): Percepti
     observedState: describeParts(seen),
     change: seen.change,
     mistake: judged.mistake && {
-      ...judged.mistake,
+      kind: judged.mistake.kind,
+      mistakeId: judged.mistake.mistakeId,
+      evidence: judged.mistake.evidence,
+      certainty: judged.mistake.certainty,
+      correction: judged.mistake.correction,
       where: where && { target: where.target, point: where.point, box2d: where.box2d, motion: where.motion, goal: null },
     },
     viewRequest: judged.viewRequest,

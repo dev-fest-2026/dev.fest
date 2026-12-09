@@ -29,6 +29,7 @@ const report = {
   change: null,
 };
 const judgement = {
+  partChecks: [] as { part: string; status: 'OK' | 'TODO' | 'WRONG'; motion: 'LOWER' | 'RAISE' | 'NONE' }[],
   criteria: [{ criterionId: 'c1', status: 'NOT_YET' as const, evidence: 'index finger folded' }],
   stepStarted: false,
   mistake: null,
@@ -103,9 +104,22 @@ describe('merging the two stages', () => {
   it('puts the red marker on the reported wrong part', () => {
     const merged = mergeLook(report, {
       ...judgement,
-      mistake: { kind: 'PREMATURE', mistakeId: null, evidence: 'thumb up', certainty: 'CLEAR', correction: 'Lower the thumb', where: { target: 'thumb', motion: 'LOWER' } },
+      partChecks: [{ part: 'thumb', status: 'WRONG', motion: 'LOWER' }],
+      mistake: { kind: 'PREMATURE', mistakeId: null, evidence: 'thumb up', certainty: 'CLEAR', correction: 'Lower the thumb' },
     });
     expect(merged.mistake?.where).toEqual({ target: 'thumb', point: [300, 600], box2d: [200, 580, 400, 620], motion: 'LOWER', goal: null });
+  });
+
+  it('marks the same wrong part whatever order several are named in, skipping ones it cannot place', () => {
+    const mistake = { kind: 'UNEXPECTED' as const, mistakeId: null, evidence: '', certainty: 'CLEAR' as const, correction: '' };
+    const wrongAt = (...parts: string[]) =>
+      mergeLook(report, { ...judgement, mistake, partChecks: parts.map((part) => ({ part, status: 'WRONG' as const, motion: 'LOWER' as const })) }).mistake?.where?.target;
+    expect(wrongAt('thumb', 'index finger')).toBe('index finger');
+    expect(wrongAt('index finger', 'thumb')).toBe('index finger');
+    expect(wrongAt('middle finger', 'thumb')).toBe('thumb'); // middle is unsure
+    expect(wrongAt()).toBeUndefined();
+    // TODO parts are unfinished work, never marked red.
+    expect(mergeLook(report, { ...judgement, mistake, partChecks: [{ part: 'thumb', status: 'TODO', motion: 'RAISE' }] }).mistake?.where).toBeNull();
   });
 
   it('describes objects when no parts are reported', () => {
