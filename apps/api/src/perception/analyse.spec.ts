@@ -85,6 +85,21 @@ describe('stage 2 cache', () => {
 });
 
 describe('merging the two stages', () => {
+  it('a criterion about a required object the look does not show is NOT_VISIBLE, whatever the judge said', () => {
+    const board = { ...step, requiredObjects: ['Board', 'Resonator'], criteria: [
+      { id: 'c1', type: 'position' as const, condition: 'The resonator is on the board', mandatory: true },
+      { id: 'c2', type: 'object' as const, condition: 'The board is flat', mandatory: false },
+    ] };
+    const seen = { ...report, objects: [{ label: 'Board', presence: 'PRESENT' as const, box2d: null }], parts: [] };
+    const judged = { ...judgement, criteria: [
+      { criterionId: 'c1', status: 'NOT_YET' as const, evidence: '' },
+      { criterionId: 'c2', status: 'SATISFIED' as const, evidence: '' },
+    ] };
+    expect(mergeLook(seen, judged, board).criteria.map((c) => c.status)).toEqual(['NOT_VISIBLE', 'SATISFIED']);
+    const shown = { ...seen, parts: [{ ...finger('resonator', 'on the board', 500), object: 'Resonator' }] };
+    expect(mergeLook(shown, judged, board).criteria.map((c) => c.status)).toEqual(['NOT_YET', 'SATISFIED']);
+  });
+
   it('places a target by its report name (exact, then one containing the other)', () => {
     expect(locate(report, 'the index finger')?.target).toBe('index finger');
     expect(locate(report, 'index')?.target).toBe('index finger');

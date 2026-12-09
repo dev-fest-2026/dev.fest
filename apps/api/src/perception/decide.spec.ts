@@ -72,6 +72,18 @@ function run(frames: PerceptionModelOutput[], confirmations = 2) {
 }
 
 describe('decide (observation phases)', () => {
+  it('a look that cannot see the part neither confirms nor cancels a pending "looks done"', () => {
+    const ready = frame({ criteria: statuses('SATISFIED', 'SATISFIED') });
+    const unseen = frame({ criteria: statuses('NOT_VISIBLE', 'NOT_VISIBLE') });
+    const [first, held, done] = run([ready, unseen, ready]);
+    expect(first!.memory.streak).toEqual({ key: 'READY', count: 1, confirmed: false });
+    expect(held!).toMatchObject({ phase: 'IN_PROGRESS', message: null });
+    expect(held!.memory.streak).toEqual({ key: 'READY', count: 1, confirmed: false });
+    expect(done!).toMatchObject({ phase: 'READY_TO_VERIFY', message: 'Looks done. Tap "Check my step".' });
+    // A look that sees the step not done still cancels it.
+    expect(run([ready, frame(), ready])[2]!.phase).toBe('IN_PROGRESS');
+  });
+
   it('unfinished work is in progress, never a mistake', () => {
     const [r] = run([frame({ activity: 'WORKING', stepStarted: false })]);
     expect(r).toMatchObject({

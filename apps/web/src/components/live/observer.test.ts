@@ -195,6 +195,12 @@ describe('Flash Lite confirmation (live mode)', () => {
     expect(observe.stats.checkLooks).toBe(2);
     expect(deps.session.report).toHaveBeenCalledTimes(2);
   });
+  it('each pending streak is checked by /observe once; if still pending, Live confirms', async () => {
+    const { observe } = make('live');
+    expect((await observe({ ...request, memory: memory('READY') })).observedState).toBe('heartbeat');
+    expect((await observe({ ...request, memory: memory('READY') })).observedState).toBe('live');
+    expect((await observe({ ...request, memory: { ...memory('READY'), streak: { key: 'READY', count: 2, confirmed: false } } })).observedState).toBe('heartbeat');
+  });
   it('a failed Flash Lite check (quota, outage) is answered by Live, and checks pause for a while', async () => {
     const { observe, deps } = make('live', { fallbackMs: 60_000 });
     deps.observeApi.mockRejectedValue(Object.assign(new Error('quota'), { status: 502 }));

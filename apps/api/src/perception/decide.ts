@@ -113,6 +113,9 @@ function usableMistake(
  * An unfinished step is never a mistake: correction needs an explicit mistake or a VIOLATED
  * criterion, confirmed over consecutive observations. Never approves anything.
  */
+/** Streaks that wait for confirmation before anything is said: readiness and mistakes. */
+const GATED_KEY = /^(READY$|KNOWN:|PREMATURE:|UNEXPECTED:|VIOLATED:|PART:)/;
+
 export function decide(
   step: VisionStep,
   raw: PerceptionModelOutput,
@@ -190,6 +193,32 @@ export function decide(
     message = `To start: ${step.instruction}`;
   }
 
+  // A look that cannot see the step's part neither confirms nor cancels a pending "looks done" or
+  // mistake: the streak waits for a look that can see (Arduino run 6: Flash Lite, blind to a tiny
+  // part, reset Live's READY every time). Nothing is said meanwhile; the person keeps working.
+  const pending = previous?.streak;
+  if (key === 'UNSEEN' && pending && !pending.confirmed && GATED_KEY.test(pending.key)) {
+    return {
+      candidate,
+      result: {
+        stepId: step.id,
+        phase: 'IN_PROGRESS',
+        message: null,
+        highlights,
+        mistake: null,
+        observedState: raw.observedState.trim(),
+        change,
+        guide: null,
+        memory: {
+          stepId: step.id,
+          observations: previous.observations + 1,
+          lastState: previous.lastState,
+          lastCriteria: previous.lastCriteria,
+          streak: pending,
+        },
+      },
+    };
+  }
   const same = key !== null && previous?.streak?.key === key ? previous.streak : null;
   const count = same ? same.count + 1 : 1;
   const confirmed = count >= needed;

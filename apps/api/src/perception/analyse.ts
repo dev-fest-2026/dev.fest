@@ -109,7 +109,7 @@ export async function judgeParts(
     if (judgeCache.size > JUDGE_CACHE_MAX) judgeCache.delete(judgeCache.keys().next().value!);
   }
   return {
-    data: mergeLook(seen.data, judged.data),
+    data: mergeLook(seen.data, judged.data, step),
     model: seen.model === judged.model ? seen.model : `${seen.model}+${judged.model}`,
     latencyMs: seen.latencyMs + judged.latencyMs,
     fallback: seen.fallback || judged.fallback,
@@ -167,7 +167,32 @@ export function describeParts(report: PartsReport): string {
 }
 
 /** Stage 1 + stage 2 as the one answer decide() expects; locations always come from stage 1. */
-export function mergeLook(seen: PartsReport, judged: JudgeModelOutput): PerceptionModelOutput {
+/**
+ * Required objects the report does not show (not PRESENT, and no part of them seen surely). A
+ * criterion about one of them cannot be judged from this look, whatever the judge answered: a tiny
+ * part Flash Lite misses must not read as "not placed" (Arduino run 6: it cancelled Live's READY).
+ */
+function unseenObjects(seen: PartsReport, required: string[]): string[] {
+  return required.filter((name) => {
+    const n = norm(name);
+    const present = seen.objects.some((o) => norm(o.label) === n && o.presence === 'PRESENT');
+    const sure = seen.parts.some((p) => norm(p.object) === n && p.sure);
+    return !present && !sure;
+  });
+}
+
+export function mergeLook(
+  seen: PartsReport,
+  judged: JudgeModelOutput,
+  step?: Pick<VisionStep, 'requiredObjects' | 'criteria'>,
+): PerceptionModelOutput {
+  const unseen = step ? unseenObjects(seen, step.requiredObjects).map(norm) : [];
+  const conditions = new Map(step?.criteria.map((c) => [c.id, norm(c.condition)]) ?? []);
+  const criteria = judged.criteria.map((c) =>
+    c.status !== 'VIOLATED' && unseen.some((o) => conditions.get(c.criterionId)?.includes(o))
+      ? { ...c, status: 'NOT_VISIBLE' as const }
+      : c,
+  );
   const place = (a: NonNullable<JudgeModelOutput['guide']> | null) => {
     if (!a) return null;
     const at = locate(seen, a.target);
@@ -187,7 +212,7 @@ export function mergeLook(seen: PartsReport, judged: JudgeModelOutput): Percepti
   return {
     visibility: seen.visibility,
     objects: seen.objects,
-    criteria: judged.criteria,
+    criteria,
     activity: seen.activity,
     stepStarted: judged.stepStarted,
     observedState: describeParts(seen),
