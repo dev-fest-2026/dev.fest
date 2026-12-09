@@ -18,7 +18,7 @@ const result = (phase: ObservationResult['phase'], tag: string): ObservationResu
 const request = { stepId: STEP, frame: 'F', memory: null, trigger: 'CHANGE' as const, moving: false, previousFrames: [] };
 
 function make(mode: LiveSettings['mode'], over: Partial<LiveSettings> = {}) {
-  const settings = { ...liveSettingsFromEnv(), mode, settleMs: 1000, ...over };
+  const settings = { ...liveSettingsFromEnv(), mode, settleMs: 1000, crossCheckMs: 0, ...over };
   const deps = {
     settings,
     now: vi.fn(() => 0),
@@ -167,7 +167,7 @@ describe('fresh sessions (sticky-state fix)', () => {
     await observe({ ...request, stepId: STEP2 });
     expect(deps.session.restart).toHaveBeenCalledTimes(1);
   });
-  it('rotation reopens a long-running session and hands over the last observation', async () => {
+  it('rotation reopens a long-running session without handing over the last observation', async () => {
     const { observe, deps } = make('live', { rotateMs: 60_000 });
     await observe(request);
     deps.now.mockReturnValue(30_000);
@@ -177,8 +177,33 @@ describe('fresh sessions (sticky-state fix)', () => {
     const memory = { stepId: STEP, observations: 3, lastState: 'two fingers up', lastCriteria: { c1: 'SATISFIED' as const }, streak: null };
     await observe({ ...request, memory });
     expect(deps.session.restart).toHaveBeenCalledTimes(1);
-    expect(deps.session.setContext).toHaveBeenLastCalledWith(expect.stringContaining('PREVIOUS OBSERVATION'));
-    expect(deps.session.setContext).toHaveBeenLastCalledWith(expect.stringContaining('two fingers up'));
+    // Evidence first: the new session reports what it sees, never an earlier description.
+    expect(deps.session.setContext).toHaveBeenLastCalledWith(expect.not.stringContaining('two fingers up'));
+  });
+});
+
+describe('Flash Lite confirmation (live mode)', () => {
+  const memory = (key: string, confirmed = false) => ({
+    stepId: STEP, observations: 1, lastState: '', lastCriteria: {}, streak: { key, count: 1, confirmed },
+  });
+  it('a mistake or "looks done" seen once is confirmed by /observe; a guide stays with Live', async () => {
+    const { observe, deps } = make('live');
+    expect((await observe({ ...request, memory: memory('PART:index finger') })).observedState).toBe('heartbeat');
+    expect((await observe({ ...request, memory: memory('READY') })).observedState).toBe('heartbeat');
+    expect((await observe({ ...request, memory: memory('READY', true) })).observedState).toBe('live');
+    expect((await observe({ ...request, memory: memory('UNSEEN') })).observedState).toBe('live');
+    expect(observe.stats.checkLooks).toBe(2);
+    expect(deps.session.report).toHaveBeenCalledTimes(2);
+  });
+  it('at least one /observe look every crossCheckMs, for mistakes Live keeps missing', async () => {
+    const { observe, deps } = make('live', { crossCheckMs: 15_000 });
+    expect((await observe(request)).observedState).toBe('live');
+    deps.now.mockReturnValue(10_000);
+    expect((await observe(request)).observedState).toBe('live');
+    deps.now.mockReturnValue(15_000);
+    expect((await observe(request)).observedState).toBe('heartbeat');
+    deps.now.mockReturnValue(20_000);
+    expect((await observe(request)).observedState).toBe('live');
   });
 });
 

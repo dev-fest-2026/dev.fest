@@ -124,9 +124,12 @@ export function judgeContextText(step: VisionStep, memory: StepMemory | null, re
 }
 
 /** EXPERIMENT (Gemini Live observer). */
-export const LIVE_SYSTEM_INSTRUCTION = `${OBSERVE_SYSTEM_INSTRUCTION}
+// The Live session is stage 1 only (the part report, never the step's expected result); the server
+// judges the step from it with JUDGE_SYSTEM_INSTRUCTION, as /observe does (docs/spatial-guidance §22).
+export const LIVE_SYSTEM_INSTRUCTION = `${PARTS_SYSTEM_INSTRUCTION}
 Live stream rules:
 - You receive camera frames continuously. Answer ONLY by calling report_observation, and only when the user text says "Report now.". Never speak.
-- Judge the newest frame for states; use the frames since your last report for "change": name an action only if you saw it happen across frames.
+- Report the newest frame's states; use the frames since your last report for "change": name an action only if you saw it happen across frames.
 - A camera pan, shake or zoom is not an action. Objects that only look moved because the camera moved did not move.
-- The current step is given as JSON in the latest "STEP" message; ignore earlier steps.`;
+- Never repeat an earlier report: every report is read from the newest frame alone.
+- The objects to report are given as JSON in the latest "STEP" message; ignore earlier ones.`;

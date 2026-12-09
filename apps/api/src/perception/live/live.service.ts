@@ -1,12 +1,14 @@
 import { ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GoogleGenAI, Modality } from '@google/genai';
-import type { LiveContext, LiveEvent, LiveReportInput, LiveSession, ObservationResult, PublicUser } from '@guidelens/shared';
+import { GoogleGenAI, MediaResolution, Modality } from '@google/genai';
+import type { JudgeModelOutput, LiveContext, LiveEvent, LiveReportInput, LiveSession, ObservationResult, PublicUser } from '@guidelens/shared';
 import { AttemptsService } from '../../attempts/attempts.service.js';
 import { VerificationService } from '../../verification/verification.service.js';
 import { toVisionStep } from '../../vision/vision-input.js';
+import { GeminiService } from '../../gemini/gemini.service.js';
+import { judgeParts } from '../analyse.js';
 import { decide } from '../decide.js';
-import { LIVE_SYSTEM_INSTRUCTION, observeContextText } from '../prompts.js';
+import { LIVE_SYSTEM_INSTRUCTION, partsContextText } from '../prompts.js';
 import { acceptReport, guardCriteria, liveToolDeclaration } from './live-report.js';
 
 export const DEFAULT_LIVE_MODEL = 'gemini-3.8-live';
@@ -33,7 +35,11 @@ export class LiveService {
     private readonly attempts: AttemptsService,
     private readonly config: ConfigService,
     private readonly verification: VerificationService,
+    private readonly gemini: GeminiService,
   ) {}
+
+  /** Stage-2 judgements by step and part states: an unchanged scene costs no call. */
+  private readonly judgeCache = new Map<string, JudgeModelOutput>();
 
   private compression() {
     const raw = this.config.get<string>('LIVE_COMPRESSION_TRIGGER_TOKENS');
@@ -71,6 +77,8 @@ export class LiveService {
           config: {
             responseModalities: [Modality.AUDIO], // the audio is never played: only tool calls are used
             temperature: 0,
+            // Measured on stills: part states 47/50 at high resolution vs 40/50 at the default.
+            mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH,
             systemInstruction: LIVE_SYSTEM_INSTRUCTION,
             tools: [{ functionDeclarations: [liveToolDeclaration()] }],
             contextWindowCompression: this.compression(),
@@ -93,7 +101,8 @@ export class LiveService {
   async context(attemptId: string, user: PublicUser): Promise<LiveContext> {
     const attempt = await this.current(attemptId, user);
     const step = await this.step(attemptId, user);
-    return { stepId: attempt.currentStepId!, text: `STEP ${observeContextText(step, null)}` };
+    // Only the objects to look for: the expected result stays with the server's judge.
+    return { stepId: attempt.currentStepId!, text: `STEP ${partsContextText(step)}` };
   }
 
   async report(attemptId: string, input: LiveReportInput, user: PublicUser): Promise<ObservationResult> {
@@ -111,11 +120,19 @@ export class LiveService {
       throw new UnprocessableEntityException(`Live report rejected: ${accepted.reason}`);
     }
     const step = await this.step(attemptId, user);
-    const { report, flags } = guardCriteria(accepted.data);
+    const judged = await judgeParts(
+      this.gemini,
+      step,
+      { data: accepted.data, model: 'live', latencyMs: input.latencyMs, fallback: false },
+      input.memory,
+      this.judgeCache,
+    );
+    const { report, flags } = guardCriteria(judged.data);
     const confirmations = Number(this.config.get<string>('LIVE_OBSERVE_CONFIRMATIONS') ?? 2);
     const { result, candidate } = decide(step, report, input.memory, confirmations, input.moving);
     this.log(input, {
       step: step.title,
+      judgeMs: judged.latencyMs - input.latencyMs, // 0 = cached judgement
       phase: result.phase,
       candidate,
       criteria: Object.fromEntries(report.criteria.map((c) => [c.criterionId, c.status])),

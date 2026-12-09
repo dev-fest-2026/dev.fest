@@ -48,7 +48,6 @@ export async function analyseFrame(
   earlier: EarlierFrame[] = [],
   judgeCache?: Map<string, JudgeModelOutput>,
 ): Promise<StructuredResult<PerceptionModelOutput>> {
-  const previous = memory?.stepId === step.id ? memory : null;
   const parts = visionParts(
     partsContextText(step),
     [],
@@ -75,6 +74,21 @@ export async function analyseFrame(
     temperature: 0,
     timeoutMs: 20_000,
   });
+  return judgeParts(gemini, step, seen, memory, judgeCache);
+}
+
+/**
+ * Stage 2, shared by /observe and the Live observer (whose session reports the parts): the step is
+ * judged from the part report as text, then merged into the observation decide() validates.
+ */
+export async function judgeParts(
+  gemini: Pick<GeminiService, 'generateStructured'>,
+  step: VisionStep,
+  seen: StructuredResult<PartsReport>,
+  memory: StepMemory | null,
+  judgeCache?: Map<string, JudgeModelOutput>,
+): Promise<StructuredResult<PerceptionModelOutput>> {
+  const previous = memory?.stepId === step.id ? memory : null;
   // Stage 2 only reads text: the same states on the same step get the same judgement, so a scene
   // that has not changed costs one call per look, not two. Keyed by the states in report order, not
   // by wording ("pinky" / "little finger" vary between looks of the same hand).

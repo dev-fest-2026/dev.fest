@@ -4,14 +4,10 @@ import { acceptReport, guardCriteria, liveToolDeclaration } from './live-report.
 
 const valid = {
   visibility: 'GOOD',
-  objects: [{ label: 'hand', presence: 'PRESENT', box2d: null }],
-  criteria: [{ criterionId: 'c1', status: 'NOT_YET', evidence: 'fist closed' }],
   activity: 'WORKING',
-  stepStarted: true,
-  observedState: 'thumb raised',
+  objects: [{ label: 'hand', presence: 'PRESENT', box2d: null }],
+  parts: [{ object: 'hand', part: 'thumb', evidence: 'left edge, pointing up', state: 'extended', sure: true, point: [300, 200], box2d: null }],
   change: 'thumb raised',
-  mistake: null,
-  viewRequest: null,
 };
 
 describe('acceptReport', () => {
@@ -25,13 +21,16 @@ describe('acceptReport', () => {
     expect(acceptReport({ ...valid, activity: 'WAITING' }, 0, 5000)).toMatchObject({ ok: false, reason: 'INVALID' });
   });
   it('rejects a missing field', () => {
-    const { criteria: _c, ...rest } = valid;
+    const { parts: _p, ...rest } = valid;
     expect(acceptReport(rest, 0, 5000)).toMatchObject({ ok: false, reason: 'INVALID' });
   });
 });
 
 describe('guardCriteria', () => {
-  const base = valid as PerceptionModelOutput;
+  const base: PerceptionModelOutput = {
+    visibility: 'GOOD', objects: [], criteria: [], activity: 'IDLE', stepStarted: true,
+    observedState: '', change: null, mistake: null, viewRequest: null,
+  };
   it('downgrades SATISFIED whose own evidence says it does not hold', () => {
     const r = guardCriteria({ ...base, criteria: [{ criterionId: 'c2', status: 'SATISFIED', evidence: 'The index finger is not raised.' }] });
     expect(r.report.criteria[0]!.status).toBe('NOT_VISIBLE');
@@ -54,10 +53,13 @@ describe('guardCriteria', () => {
 });
 
 describe('liveToolDeclaration', () => {
-  it('exposes the existing perception contract as JSON Schema', () => {
+  it('exposes the part report as JSON Schema', () => {
     const d = liveToolDeclaration();
     expect(d.name).toBe('report_observation');
     expect(d.parametersJsonSchema).toMatchObject({ type: 'object' });
     expect(d.parametersJsonSchema).not.toHaveProperty('$schema');
+    // Stage 1 only: no criteria, so the session is never asked to judge the expected result.
+    expect(JSON.stringify(d.parametersJsonSchema)).toContain('"parts"');
+    expect(JSON.stringify(d.parametersJsonSchema)).not.toContain('criteria');
   });
 });

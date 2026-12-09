@@ -15,7 +15,7 @@ import type { LookSettings } from './schedule';
  * generations, pauses) is unchanged; only its observe() is swapped:
  *
  * - heartbeat: today's POST /observe (Flash Lite, one frame).
- * - live:      the frame goes into the Live session, "Report now.", the report is posted to
+ * - live:      the frame goes into the Live session (which reports parts only; the API judges them), "Report now.", the report is posted to
  *              /live/report (validated + decide()). When Live is down or too slow, that look is
  *              answered by /observe (with the evidence frames); after repeated failures /observe
  *              answers alone for fallbackMs, then Live is tried again. UNCERTAIN is not a failure:
@@ -45,6 +45,12 @@ export interface LiveSettings {
   fallbackAfter: number;
   /** How long /observe answers alone after repeated Live failures, before Live is tried again. */
   fallbackMs: number;
+  /**
+   * Live mode: at least one /observe (Flash Lite, its own fresh look) this often, so a mistake Live
+   * keeps missing is still found; 0 = never. Signals that need a second look (a mistake or "looks
+   * done" seen once) are always confirmed by /observe, whatever this is.
+   */
+  crossCheckMs: number;
   /** Heartbeat pacing while Live answers (cheaper and faster than /observe). */
   look: Pick<LookSettings, 'minGapMs' | 'periodicMs' | 'movingMs'>;
 }
@@ -73,6 +79,7 @@ export function liveSettingsFromEnv(search = ''): LiveSettings {
     fallbackMs: num(process.env.NEXT_PUBLIC_LIVE_FALLBACK_MS, 60_000),
     sessionScope: process.env.NEXT_PUBLIC_LIVE_SESSION === 'step' ? 'step' : 'attempt',
     rotateMs: num(process.env.NEXT_PUBLIC_LIVE_ROTATE_MS, 0),
+    crossCheckMs: num(process.env.NEXT_PUBLIC_LIVE_CROSS_CHECK_MS, 15_000),
     look: {
       minGapMs: num(process.env.NEXT_PUBLIC_LIVE_MIN_GAP_MS, 3000),
       periodicMs: num(process.env.NEXT_PUBLIC_LIVE_PERIODIC_MS, 10_000),
@@ -110,13 +117,16 @@ export interface ObserverStats {
   dropped: number;
   /** Looks answered by /observe because Live was down or too slow. */
   fallbackLooks: number;
+  /** Looks sent to /observe on purpose: a confirmation, or the regular cross-check. */
+  checkLooks: number;
   /** /observe is answering alone right now (after repeated Live failures). */
   fellBack: boolean;
 }
 
 export function createObserve(deps: ObserverDeps): Observe {
   const { settings: s } = deps;
-  const stats: ObserverStats = { liveReports: 0, liveFailures: 0, dropped: 0, fallbackLooks: 0, fellBack: false };
+  const stats: ObserverStats = { liveReports: 0, liveFailures: 0, dropped: 0, fallbackLooks: 0, checkLooks: 0, fellBack: false };
+  let lastObserveAt = deps.now();
   let fallbackUntil = 0;
   let contextStep: string | null = null;
   let openedAt = 0;
@@ -139,13 +149,8 @@ export function createObserve(deps: ObserverDeps): Observe {
       const ctx = await deps.contextApi();
       // The attempt moved on while asking: the heartbeat drops this look anyway.
       if (ctx.stepId !== request.stepId) throw Object.assign(new Error('Step changed'), { status: 409 });
-      // A rotated session starts without history: hand over the last observation, marked as such.
-      const m = request.memory?.stepId === request.stepId ? request.memory : null;
-      const carry = m
-        ? `
-PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do not copy it): ${JSON.stringify({ state: m.lastState, criteria: m.lastCriteria })}`
-        : '';
-      await deps.session.setContext(ctx.text + carry);
+      // No earlier observation is handed over: Live reports what it sees, never what was said before.
+      await deps.session.setContext(ctx.text);
       contextStep = request.stepId;
       openedAt = deps.now();
     }
@@ -190,8 +195,9 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
     });
   }
 
-  const observeApi = (request: ObserveRequest) =>
-    deps.observeApi({
+  const observeApi = (request: ObserveRequest) => {
+    lastObserveAt = deps.now();
+    return deps.observeApi({
       stepId: request.stepId,
       frame: request.frame,
       memory: request.memory,
@@ -199,6 +205,20 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
       moving: request.moving,
       previousFrames: request.previousFrames,
     });
+  };
+
+  /**
+   * Live mode: which looks Flash Lite answers instead of Live. A mistake or "looks done" seen once
+   * is confirmed by a fresh, independent look (the second look decides what is said or shown); and
+   * at least every crossCheckMs one look is Flash Lite's, for mistakes Live keeps missing.
+   */
+  function flashLiteLook(request: ObserveRequest): string | null {
+    const streak = request.memory?.stepId === request.stepId ? request.memory.streak : null;
+    if (streak && !streak.confirmed && (streak.key === 'READY' || /^(KNOWN|PREMATURE|UNEXPECTED|VIOLATED|PART):/.test(streak.key)))
+      return `confirm ${streak.key}`;
+    if (s.crossCheckMs > 0 && deps.now() - lastObserveAt >= s.crossCheckMs) return 'crossCheck';
+    return null;
+  }
 
   const observe = (async (request: ObserveRequest) => {
     if (s.mode === 'heartbeat') return observeApi(request);
@@ -241,6 +261,12 @@ PREVIOUS OBSERVATION (from an earlier session; verify it against the frames, do 
       stats.fellBack = false;
       failuresInRow = 0;
       deps.log('live:retry');
+    }
+    const check = flashLiteLook(request);
+    if (check) {
+      stats.checkLooks++;
+      deps.log('live:check', check);
+      return observeApi(request);
     }
     let failure: Error;
     try {

@@ -18,26 +18,32 @@ const context = {
   previousStep: null,
   nextStep: null,
 };
+// The Live session's part report (stage 1); the judge (stage 2) is a mocked text call.
 const report = {
   visibility: 'GOOD',
-  objects: [{ label: 'hand', presence: 'PRESENT', box2d: [100, 100, 500, 500] }],
-  criteria: [{ criterionId: 'c1', status: 'SATISFIED', evidence: 'The thumb is not raised.' }],
   activity: 'IDLE',
-  stepStarted: true,
-  observedState: 'A closed fist.',
+  objects: [{ label: 'hand', presence: 'PRESENT', box2d: [100, 100, 500, 500] }],
+  parts: [{ object: 'hand', part: 'thumb', evidence: 'left side', state: 'folded', sure: true, point: [300, 150], box2d: [250, 100, 350, 200] }],
   change: null,
+};
+const judgement = (status: string, evidence: string) => ({
+  partChecks: [],
+  criteria: [{ criterionId: 'c1', status, evidence }],
+  stepStarted: true,
   mistake: null,
   viewRequest: null,
-};
+  guide: null,
+});
 
-function make(currentStepId = STEP_ID, checking = false, ctx: unknown = context) {
+function make(currentStepId = STEP_ID, checking = false, ctx: unknown = context, judged = judgement('SATISFIED', 'The thumb is not raised.')) {
   const attempts = {
     get: vi.fn(async () => ({ internId: 'u1', status: 'in_progress', currentStepId })),
     context: vi.fn(async () => ctx),
   };
   const config = { get: vi.fn(() => undefined) };
   const verification = { isChecking: vi.fn(() => checking) };
-  return new LiveService(attempts as never, config as never, verification as never);
+  const gemini = { generateStructured: vi.fn(async () => ({ data: judged, model: 'judge', latencyMs: 900, fallback: false })) };
+  return new LiveService(attempts as never, config as never, verification as never, gemini as never);
 }
 const input = (over: Partial<LiveReportInput> = {}): LiveReportInput => ({
   stepId: STEP_ID,
@@ -96,11 +102,17 @@ describe('LiveService.report', () => {
   });
 
   it('needs confirmations before "looks done", like /observe', async () => {
-    const service = make();
-    const ok = { ...report, criteria: [{ criterionId: 'c1', status: 'SATISFIED', evidence: 'Thumb raised.' }] };
-    const first = await service.report('a', input({ report: ok }), user);
+    const service = make(STEP_ID, false, context, judgement('SATISFIED', 'Thumb raised.'));
+    const up = { ...report, parts: [{ ...report.parts[0]!, state: 'extended' }] };
+    const first = await service.report('a', input({ report: up }), user);
     expect(first.phase).toBe('IN_PROGRESS');
-    const second = await service.report('a', input({ report: ok, memory: first.memory }), user);
+    const second = await service.report('a', input({ report: up, memory: first.memory }), user);
     expect(second.phase).toBe('READY_TO_VERIFY');
+  });
+
+  it('sends Live only the objects to look for, never the expected result', async () => {
+    const ctx = await make().context('a', user);
+    expect(ctx.text).toContain('hand');
+    expect(ctx.text).not.toMatch(/Thumb up|raised/i);
   });
 });
