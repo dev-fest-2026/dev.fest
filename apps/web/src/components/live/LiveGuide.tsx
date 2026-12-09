@@ -199,7 +199,8 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         const tagged = next && (next === before ? before : { ...next, stepId: result.stepId });
         adviceSaid.current = tagged;
         setAdvice(tagged);
-        if (next && tagged !== before) speech.say(spoken(next), next.severity === 'success' ? 'queue' : 'interrupt');
+        // A step's first advice waits for the step's instruction instead of cutting it off.
+        if (next && tagged !== before) speech.say(spoken(next), next.severity === 'success' || !before ? 'queue' : 'interrupt');
       },
       onError: (kind, message) => {
         if (kind === 'budget') {

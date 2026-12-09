@@ -384,3 +384,19 @@ Reading: the observer counts raised fingers about right but assigns them to the 
 sequence expects (expectation bias), and is inconsistent on one picture. This is perception, not
 the overlay. Options, not built: ask for each finger in order with its state before the verdict,
 send a larger crop of the hand, or the optional hand locator (MediaPipe identified 8/10, S6).
+
+## 18. Phase 7: live camera run 2 (2026-12-09, Flash Lite observer)
+
+All five steps approved. From the API log:
+
+| Finding | Detail |
+|---|---|
+| START look per step | Fired on every step, also after a real approval, but 15-20 s after it: looks paused while the new step's instruction was read aloud (speech guard up to 3 s + 90 ms per character). |
+| Guides | Index and little finger: three agreeing `RAISE` guides each. Guides for the wrong finger (ring during middle, little during ring) were dropped by the on-object check. |
+| Certainty | Gemini rated both finger guides `CLEAR`, against the prompt, so the provisional one-look arrow applied to fingers. Its self-rating is not reliable; a generic app-side rule (two looks when several similar parts are visible) is still open. |
+| Red marker | Not exercised: the only mistake (all fingers up at the thumb step) came as PREMATURE then UNEXPECTED, which do not agree, with no location. Working as designed. |
+| Gemini | 2-30 s answers, several "temporarily unavailable" / network failures; one verify fell back to Flash Lite. |
+
+Fix (built after run 2): a step's first look no longer waits for speech (`heartbeat.ts`; other pause
+reasons still hold it), and a step's first spoken advice queues behind the instruction instead of
+cutting it off (`LiveGuide.tsx`). Later looks still pause while speech plays (H6).

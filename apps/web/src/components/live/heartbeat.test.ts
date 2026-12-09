@@ -312,6 +312,9 @@ describe('heartbeat controller', () => {
 
   it('H6: no automatic look while speech plays; looking resumes after it', async () => {
     const t = setup();
+    await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
+    await t.answer(result('s1')); // the step's first look is not held back by speech (see timely guidance)
+    t.requests.length = 0;
     t.hb.pause('speech');
     t.show(CHANGED);
     await wait(10_000);
@@ -372,6 +375,18 @@ describe('heartbeat: timely guidance', () => {
     t.hb.setStep('s2');
     await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
     expect(t.requests.map((r) => [r.stepId, r.trigger])).toEqual([['s1', 'START'], ['s2', 'START']]);
+  });
+
+  it("a step's first look does not wait for its instruction to be read out; other pauses still hold it", async () => {
+    const t = setup();
+    t.hb.pause('speech');
+    await wait(SETTINGS.priorityGapMs + SAMPLE_MS);
+    expect(t.requests.map((r) => r.trigger)).toEqual(['START']);
+    await t.answer(result('s1'));
+    t.hb.setStep('s2');
+    t.hb.pause('off');
+    await wait(SETTINGS.priorityGapMs * 3);
+    expect(t.requests).toHaveLength(1);
   });
 
   it('a new guide gets one quick follow-up look; an agreeing or follow-up answer asks for none', async () => {

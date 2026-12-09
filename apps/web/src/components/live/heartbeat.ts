@@ -14,7 +14,8 @@ import { nextLook, type LookSettings } from './schedule';
  * - while a look is in flight or held back, keyframes of the action are kept (evidence.ts) and go
  *   with the next look as earlier frames (whenever the picture shows something new); when an action
  *   ends, its look gets priority (schedule.ts);
- * - pause reasons (a check, speech, a hidden tab, watching off, signed out) stop new looks (H3, H6);
+ * - pause reasons (a check, speech, a hidden tab, watching off, signed out) stop new looks (H3, H6),
+ *   except that speech does not hold back a step's first look;
  * - every step change, check or stop bumps a generation, so a late answer is dropped (H3, H4, H7);
  * - failures back off: 6 s, 12 s, then 15 s between automatic looks; 409 asks the page to resync,
  *   401 pauses, 429 (request budget used up) stops looking (H5).
@@ -177,7 +178,9 @@ export class Heartbeat {
     const share = plain > this.settings.changeShare ? tolerantChangedShare(this.observed, current) : plain;
     this.reportScene(!moving && share <= this.settings.changeShare);
 
-    if (this.busy || this.budgetOut || this.paused.size > 0 || now < this.retryAt) {
+    // A step's first look does not wait for its instruction to be read out; later looks do (H6).
+    const paused = this.looks === 0 ? [...this.paused].some((r) => r !== 'speech') : this.paused.size > 0;
+    if (this.busy || this.budgetOut || paused || now < this.retryAt) {
       this.keep(now, current);
       return;
     }
