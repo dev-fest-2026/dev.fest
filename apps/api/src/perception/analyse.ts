@@ -72,7 +72,9 @@ export async function analyseFrame(
     parts,
     schema: partsReportSchema,
     temperature: 0,
-    timeoutMs: 20_000,
+    // A look older than ~10 s is stale guidance: fail fast, the next look comes anyway.
+    timeoutMs: 10_000,
+    retry: false,
   });
   return judgeParts(gemini, step, seen, memory, judgeCache);
 }
@@ -102,7 +104,8 @@ export async function judgeParts(
         parts: [{ text: judgeContextText(step, seen.data) }],
         schema: judgeModelSchema,
         temperature: 0,
-        timeoutMs: 15_000,
+        timeoutMs: 8_000,
+        retry: false,
       });
   if (judgeCache && !cached) {
     judgeCache.set(key, judged.data);

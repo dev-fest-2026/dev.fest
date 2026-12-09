@@ -58,6 +58,11 @@ export interface StructuredRequest<T> {
   schema: z.ZodType<T>;
   temperature?: number;
   timeoutMs?: number;
+  /**
+   * Retry a failed call once on the same model (default true). Off for looks: the heartbeat takes
+   * the next look a few seconds later anyway, so a retry only delays it (up to 2× the timeout).
+   */
+  retry?: boolean;
 }
 
 export interface StructuredResult<T> {
@@ -135,7 +140,7 @@ export class GeminiService {
     for (const [index, model] of models.entries()) {
       const isLast = index === models.length - 1;
       try {
-        return { ...(await this.generateWith(model, req, isLast ? 2 : 1)), fallback: index > 0 };
+        return { ...(await this.generateWith(model, req, isLast && req.retry !== false ? 2 : 1)), fallback: index > 0 };
       } catch (error) {
         if (isLast || !(error instanceof GeminiCallError && error.retryable)) throw error;
         this.logger.warn(`[${req.job}] ${model} unavailable (${error.message}); falling back to ${models[index + 1]}`);

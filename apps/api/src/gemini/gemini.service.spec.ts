@@ -72,6 +72,16 @@ describe('GeminiService model choice', () => {
     expect(calls).toEqual(['busy', 'spare']); // no same-model retry when a fallback exists
   });
 
+  it('retry: false fails at once, without a same-model retry (a look: the next one comes anyway)', async () => {
+    let n = 0;
+    const svc = make({ GEMINI_API_KEY: 'k', GEMINI_OBSERVE_MODEL: 'only' }, async () => {
+      n++;
+      throw new ApiError({ message: 'busy', status: 503 });
+    });
+    await expect(svc.generateStructured({ ...request, job: 'observe', retry: false })).rejects.toThrow();
+    expect(n).toBe(1);
+  });
+
   it('does not fall back on a non-retryable refusal', async () => {
     const service = make({ GEMINI_API_KEY: 'k', GEMINI_INGEST_MODEL: 'gone,spare' }, async () => {
       throw new ApiError({ message: 'not found', status: 404 });

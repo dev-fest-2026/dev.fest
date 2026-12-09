@@ -31,6 +31,8 @@ export function checkPhoto(
     ),
     schema: verificationModelSchema,
     temperature: 0,
-    timeoutMs: 60_000,
+    // Per model: Flash answers in 6–10 s; a Flash call hanging for a minute (run 8: 66 s) now
+    // hands over to the fallback model after 25 s.
+    timeoutMs: 25_000,
   });
 }
