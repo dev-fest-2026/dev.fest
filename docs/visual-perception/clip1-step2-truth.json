@@ -1,0 +1,8 @@
+{
+ "about": "Truth for clip1-finger.webm (30.4 s, local only) judged against step-2 (raise the index finger) of finger-cases.json, read from the frames. 0-7 s is the person setting up the camera (not scored). Used by apps/api/scripts/eval-observe-history.mjs --truth.",
+ "states": [
+  { "from": 7.6, "to": 8.1, "phase": "NOT_STARTED", "shows": "thumb up, index folded" },
+  { "from": 12.8, "to": 15.2, "phase": "READY_TO_VERIFY", "shows": "thumb and index up" },
+  { "from": 18.4, "to": 30.5, "phase": "MISTAKE", "shows": "middle (then ring, little) also up: premature for step 2" }
+ ]
+}

@@ -48,15 +48,19 @@ describe('Tasks and steps (e2e)', () => {
     // interns can't see drafts
     await http().get(base).set('Cookie', internCookie).expect(404);
 
+    // publishing needs the author's explicit review confirmation
+    await http().post(`${base}/publish`).set('Cookie', staffCookie).expect(400);
+    await http().post(`${base}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: false }).expect(400);
+
     // publishing an empty task explains why not
-    const empty = await http().post(`${base}/publish`).set('Cookie', staffCookie).expect(422);
+    const empty = await http().post(`${base}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: true }).expect(422);
     expect((empty.body as PublishProblems).problems).toEqual(['Add at least one step']);
 
     // two steps, numbered in order
     await http().post(`${base}/steps`).set('Cookie', staffCookie)
-      .send({ title: 'Loosen nuts', instruction: 'Half a turn each' }).expect(201);
+      .send({ title: 'Loosen nuts', instruction: 'Half a turn each', verificationCriteria: [{ type: 'outcome', condition: 'Step result is visible', mandatory: true }] }).expect(201);
     const two = await http().post(`${base}/steps`).set('Cookie', staffCookie)
-      .send({ title: 'Jack up', instruction: 'At the jacking point', expectedResult: 'Tyre off the ground' })
+      .send({ title: 'Jack up', instruction: 'At the jacking point', expectedResult: 'Tyre off the ground', verificationCriteria: [{ type: 'outcome', condition: 'Step result is visible', mandatory: true }] })
       .expect(201);
     const [first, second] = (two.body as TaskDetail).steps;
     expect([first!.position, second!.position]).toEqual([1, 2]);
@@ -80,7 +84,7 @@ describe('Tasks and steps (e2e)', () => {
     await http().delete(`/api/media/${media.id}`).set('Cookie', staffCookie).expect(409);
 
     // publish → interns can see it and its reference media
-    const published = await http().post(`${base}/publish`).set('Cookie', staffCookie).expect(200);
+    const published = await http().post(`${base}/publish`).set('Cookie', staffCookie).send({ reviewConfirmed: true }).expect(200);
     expect((published.body as TaskDetail).status).toBe('published');
     const list = await http().get('/api/tasks').set('Cookie', internCookie).expect(200);
     expect((list.body as TaskSummary[]).find((t) => t.id === task.id)).toMatchObject({ stepCount: 2 });

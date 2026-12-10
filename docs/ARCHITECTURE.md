@@ -1,7 +1,7 @@
 # GuideLens AI — Prototype System Architecture
 
 > Status: architecture baseline for the DevFest prototype (deadline **2026-12-10**).
-> Sources reconciled: team memory/design notes (`memory/*.md`), the current codebase (`apps/web`, `apps/api`, `packages/shared`) as of commit `01fdf6b`.
+> Sources reconciled: the team design notes, the current codebase (`apps/web`, `apps/api`, `packages/shared`) as of commit `01fdf6b`.
 > Legend used throughout: **[IMPL]** = exists in code today · **[MODIFY]** = exists, must change · **[NEW]** = proposed, not built · **[PHASE 2]** = deliberately deferred.
 
 ---
@@ -26,6 +26,8 @@ Upload manual → Generate structured workflow → Expert reviews & publishes
 ## 2. Reconciliation: documentation vs. implementation
 
 The design notes and the baseline code disagree in several places. Decisions below are the ones this document builds on.
+
+> **⚠️ FLAG: Postgres is development only, not production.** Development runs on the team's existing PostgreSQL + TypeORM, NestJS modules and attempt endpoints (`/api/attempts/...`, `attempts` = sessions), so new modules stay compatible with the current implementation. **Do not deploy this to production.** Firestore (with Cloud Storage and Firebase Auth) replaces it before release, behind the repository seam (decision 1). New code should keep database access inside services/repositories so the port stays mechanical.
 
 | # | Topic | Design notes say | Code does today | Decision | Reason |
 |---|---|---|---|---|---|
@@ -105,7 +107,7 @@ flowchart LR
   TT -->|REST| SES & REP
   HB -->|frame + stepId| GUI
   MC -->|confirmations| SES
-  HB -->|VERIFY decision| VER
+  HB -->|READY_TO_VERIFY phase| VER
   GUI --> OV & VO
   VO <-->|ephemeral token, WebSocket| GL
   Client -->|ID token| AUTH
@@ -152,7 +154,7 @@ flowchart LR
 | **ingestion** | NEW | Run PDF → workflow generation; track status `queued/processing/ready/failed` with retry | `POST /tasks/:id/generate`, `GET /tasks/:id/ingestion` |
 | **tasks** (workflows) | IMPL + MODIFY | CRUD, reorder, publish validation (now also: every step has ≥1 mandatory criterion) | `/tasks`, `/tasks/:id/steps`, `/tasks/:id/publish` |
 | **attempts** (sessions) | IMPL + MODIFY | Start/resume, current step, submissions, manual confirmations, completion; **fix `nextStepId`** | `/attempts`, `/attempts/:id/steps/:stepId/confirm` |
-| **guidance** | NEW | Lightweight frame observation → decision + highlights + short message | `POST /attempts/:id/observe` |
+| **guidance** | NEW | Lightweight frame observation → phase + highlights + short message | `POST /attempts/:id/observe` |
 | **verification** | NEW | Strict per-criterion judge + deterministic rule engine; persists result | `POST /attempts/:id/steps/:stepId/verify` |
 | **report** | NEW | Aggregate session into a completion report | `GET /attempts/:id/report` |
 | **live-token** | NEW | Mint ephemeral Gemini Live token, scoped to one session | `POST /live/token` |
@@ -219,14 +221,14 @@ flowchart TD
   Q -- no --> RV[say: 'need a clearer view'<br/>(rate-limited)] --> T
   Q -- yes --> CH{changed since<br/>last frame?}
   CH -- no --> T
-  CH -- yes --> OB[POST /observe<br/>frame + stepId]
+  CH -- yes --> OB[POST /observe<br/>frame + stepId + step memory]
   OB --> ST{response for<br/>current step?}
   ST -- no, stale --> T
-  ST -- yes --> D{decision}
-  D -- CONTINUE --> T
-  D -- CORRECT --> C[draw highlight + speak correction<br/>(suppress repeats)] --> T
-  D -- REQUEST_VIEW --> R[speak angle hint] --> T
-  D -- READY_TO_VERIFY --> V[capture best frame<br/>POST /verify]
+  ST -- yes --> D{phase}
+  D -- NOT_STARTED / IN_PROGRESS --> T
+  D -- MISTAKE --> C[draw highlight + speak correction<br/>(said once per confirmed mistake)] --> T
+  D -- UNCERTAIN --> R[speak angle hint<br/>(once confirmed)] --> T
+  D -- READY_TO_VERIFY --> V[offer 'Check my step'<br/>POST /verify]
   V --> RE{rule engine result}
   RE -- APPROVED --> N[advance step, clear overlays,<br/>speak next instruction] --> T
   RE -- NEEDS_CONFIRMATION --> M[show manual checks] --> V
@@ -239,7 +241,8 @@ Rules the controller enforces (client side, ~150 lines of TS):
 - **Change detection**: downscaled frame diff; unchanged scene → no API call (main cost control).
 - **Stale discard**: every response carries `stepId`; ignored if the step changed.
 - **Repetition suppression**: same correction not spoken twice within N seconds.
-- **Silence by default**: `CONTINUE` produces nothing; continuous observation ≠ continuous talking.
+- **Silence by default**: `NOT_STARTED` and `IN_PROGRESS` produce nothing (except one reminder when idle); continuous observation ≠ continuous talking.
+- **Step memory**: the client keeps the small `StepMemory` the server returns and sends it back with the next frame; it carries the previous state (for action recognition) and the confirmation count. No previous image is sent.
 - **User wins**: user speech or a tap pauses the loop; questions go to Live (or a text answer).
 - The user can also press **"Check my step"** at any time → goes straight to verify (also the fallback if the loop misbehaves in the demo).
 
@@ -282,9 +285,10 @@ Principle: **ingestion defines what should happen; the heartbeat decides when to
 | Job | Model | Mode | Called by | Output |
 |---|---|---|---|---|
 | Manual → workflow | Gemini Flash (Pro if quality is insufficient on the demo manual) | single call, structured output, PDF input | API ingestion | `WorkflowDraft` |
-| Frame observation (guidance) | Gemini Flash(-Lite if latency demands) | structured output, low thinking budget | API guidance | `ObservationResult` |
-| Step verification (judge) | Gemini Flash | structured output, higher thinking budget, temperature 0 | API verification | `VerificationResult` |
-| Voice conversation | Gemini Live (native audio) | WebSocket from browser, ephemeral token | Client voice adapter | audio; no state-changing tools |
+| Frame observation, stage 1 (what is seen) | Gemini Live (`gemini-3.8-live`, default observer) or Gemini 3.5 Flash Lite (`/observe`, confirmations and fallback) | structured parts report, evidence before state, no expected result in the prompt | browser (Live, ephemeral token) / API (`/observe`) | `PartsReport` |
+| Frame observation, stage 2 (judge) | Gemini 3.5 Flash Lite, text only, cached per state | structured output, temperature 0 | API (`judgeParts`) | criteria, mistakes, guide → `decide()` → `ObservationResult` |
+| Step verification (judge) | Gemini 3.5 Flash (Flash Lite when busy), 1280 px photo | structured output, temperature 0 | API verification | `VerificationResult` |
+| Voice | browser `speechSynthesis` (Gemini Live voice not used) | — | client voice adapter | speech; no state-changing tools |
 
 Exact model ids and quotas must be confirmed in the team's Google Cloud project; they live in one config file in the Gemini gateway.
 
@@ -325,12 +329,29 @@ Ingestion prompt rules: each criterion must be **visually observable from one ph
 
 ### 7.5 Reasoning — observation vs. verification
 
-**Observation** (`/observe`, frequent, cheap) answers: *what is happening relative to this step?*
+**Observation** (`/observe`, frequent, cheap) answers: *what is happening relative to this step?* Contract: `packages/shared/src/perception.ts`.
 ```ts
-ObservationResult { stepId, decision: 'CONTINUE'|'CORRECT'|'REQUEST_VIEW'|'READY_TO_VERIFY',
-                    message?: string, highlights?: {label, box_2d}[], matchedMistake?: string }
+ObservationResult { stepId, phase: 'NOT_STARTED'|'IN_PROGRESS'|'MISTAKE'|'UNCERTAIN'|'READY_TO_VERIFY',
+                    message: string|null, highlights: {label, box2d}[],
+                    mistake: {kind: 'KNOWN'|'UNEXPECTED'|'PREMATURE', mistakeId: 'x1'|null, evidence}|null,
+                    observedState, change: string|null, memory: StepMemory }
 ```
-Prompt is grounded on instruction, requiredObjects, commonMistakes. It may suggest, never approve.
+The model reports, per criterion, `SATISFIED | NOT_YET | VIOLATED | NOT_VISIBLE`. **An unsatisfied criterion is not a mistake**: `NOT_YET` (unfinished, nothing wrong) is separate from `VIOLATED` (wrong in a way continuing will not fix); when unsure the model must say `NOT_YET`. It also reports `stepStarted` (this step's own action has begun, compared with the previous step's result; conditions kept from earlier steps don't count), `activity`, the `change` since the previous observation (the recognised action), and at most one mistake:
+- `KNOWN`: one of the step's `commonMistakes` (ids `x1…` in `StepContext.commonMistakes`);
+- `PREMATURE`: the **next step's action** has been done or is being done (the next step is in the context, marked "not yet"); parts for later steps merely lying ready are not premature;
+- `UNEXPECTED`: any other clear error; certainty `CLEAR` or `POSSIBLE` (POSSIBLE never corrects).
+
+`decide()` (`apps/api/src/perception/decide.ts`, pure, unit-tested) turns that into a phase; first match wins:
+
+| # | Condition | Phase | Message |
+|---|---|---|---|
+| 1 | a CLEAR mistake, or a VIOLATED mandatory criterion | `MISTAKE` once seen in N consecutive observations (N+1 for UNEXPECTED); `IN_PROGRESS` before | the correction, once |
+| 2 | visibility POOR, or a mandatory criterion NOT_VISIBLE while not working | `UNCERTAIN` | view request, once at N |
+| 3 | every mandatory criterion SATISFIED | `READY_TO_VERIFY` after N; `IN_PROGRESS` before | "Check my step", once |
+| 4 | stepStarted, working, or a change since last time | `IN_PROGRESS` | — |
+| 5 | otherwise | `NOT_STARTED` | one reminder at N |
+
+N = `OBSERVE_CONFIRMATIONS` (default 2): higher means fewer false corrections and slower guidance. Unknown ids, labels and invalid boxes are dropped; a missing criterion is `NOT_VISIBLE`. It may suggest, never approve: `READY_TO_VERIFY` only offers verification.
 
 **Verification** (`/verify`, rare, strict) answers: *does each criterion hold in this evidence?*
 ```ts
@@ -352,6 +373,8 @@ if any mandatory check confidence < threshold       → INSUFFICIENT_EVIDENCE
 if manualChecks not all confirmed                   → NEEDS_CONFIRMATION
 else                                                → APPROVED (advance)
 ```
+
+Implemented in `apps/api/src/verification/rules.ts` (`POST /api/attempts/:id/verify {stepId, confirmedManualChecks}`, on the latest pending photo of the current step). Manual confirmations are checked **before** the model call (same outcome, no wasted call). Confidence threshold: `VERIFY_MIN_CONFIDENCE` (default 0.6). Outcomes map to the submission: APPROVED → `approved` + advance (attempt `completed` after the last step), REJECTED → `rejected` with the fix as the note, otherwise it stays `pending`. Proof alone never advances. A model failure returns 502 and changes nothing. Verification does not reuse observation output.
 
 Asymmetry is intentional: the engine is biased toward **false rejection over false acceptance** (FAR is the headline metric). Optional for the demo: require two consecutive PASS verdicts on different frames for high-risk criteria.
 
@@ -414,7 +437,7 @@ erDiagram
 ```
 PDF ──► Storage ──► Gemini ──► WorkflowDraft ──► Firestore(task) ──► expert edit ──► published
                                                                 │
-camera frame ─(not stored)─► /observe ─► Gemini ─► decision ────┤ (client UI only)
+camera frame ─(not stored)─► /observe ─► Gemini ─► phase ───────┤ (client UI only)
                                                                 │
 evidence frame ─► Storage ─► /verify ─► Gemini ─► checks ─► rule engine ─► Firestore(submission, attempt)
                                                                                  │
@@ -463,41 +486,71 @@ Explicitly **not** used: vector DB, Document AI, BigQuery, Pub/Sub/queues, Redis
 
 ## 11. Limitations and risks
 
-- **Verification ceiling:** only visually observable criteria (object presence, count, position, orientation, visible outcome). Torque, hidden fasteners, internal defects → manual checks.
-- **Latency:** observe ≈ 1–3 s per call; guidance is "periodic", not continuous tracking. Overlays can drift when the camera moves; they expire on motion.
-- **Generated workflow quality** depends on the manual; expert review is mandatory before publish.
-- **Live API externally-triggered speech** is unverified — fallback built in from the start.
-- **Cost/quota:** change detection + single in-flight request + ~3 s interval bound calls to ≤20/min/user; set Gemini quotas (budget alerts don't stop spend).
-- **Firestore migration** is late in the plan; if it slips, demo runs on Postgres — this violates the competition requirement, so it must be time-boxed and started by day 3.
-- **Security for prototype:** ephemeral Live tokens, key in Secret Manager, signed URLs for media; no fine-grained Firestore rules needed because only the API touches Firestore.
+Measured on the prototype (December 2026). The evidence is in §14.
+
+- **Verification ceiling:** only visually observable criteria can be checked: presence, count, position, orientation and visible outcome. Torque, hidden fasteners and internal defects go to manual checks.
+- **Tiny parts:** the regular looks (Live, and Flash Lite on a 640 px frame) often cannot see small parts such as a crystal or an SMD LED. "Check my step" uses a 1280 px photo and does see them. A look that cannot see a part now counts as inconclusive rather than "not done" (§14).
+- **Latency depends on Gemini's load.** On a normal day:
+  - a Live report takes 2–3 s, plus the judge (1.5–3 s, or 0 when cached);
+  - a Flash Lite look takes about 5 s;
+  - a check takes 6–10 s.
+
+  On 2026-12-09 evening, Flash Lite returned 503 on about half its calls and took 5–11 s otherwise. Our own retries and timeouts no longer multiply such delays: looks fail fast and are not retried, and a hanging Flash check hands over to Flash Lite after 25 s. A faster model cannot be substituted: `gemini-2.5-flash-lite` is closed to new users.
+- **Overloaded Gemini (no in-app fix):** when Flash Lite is down, the Live judge is down too (it uses Flash Lite), and guidance pauses until Gemini recovers. Approval still works through the Flash check.
+- **Guidance is periodic, not continuous tracking.** Graphics follow a moving part locally between looks (`flow.ts`). After a large camera move they wait for the next look.
+- **Quotas:** the free tier allows about 500 Flash Lite calls a day (one 4-minute video run uses 40–60) and 20 Flash calls (checks). Live has no daily cap, but a 65K tokens-per-minute limit, which means 3–4 users at once.
+- **Generated workflow quality** depends on the manual. An expert must review the steps before publishing.
+- **Data and login are not on Firebase yet.** The deployed app uses Cloud SQL Postgres and the app's own email/password sessions. Firestore and Firebase Auth remain planned (§2). Cloud Storage, Cloud Run, Secret Manager and Firebase Hosting are in use.
 
 ---
 
-## 12. Implementation status and build order
+## 12. Implementation status
 
-| Area | Built | To change | To build |
-|---|---|---|---|
-| Monorepo, shared Zod | ✔ | extend schemas | — |
-| Tasks/steps editor, draft→publish | ✔ | criteria editors, publish rule | — |
-| Media upload + checks | ✔ (image/video) | add pdf | — |
-| Camera + quality gate | ✔ | overlay usage | — |
-| Attempts/resume/submissions | ✔ | fix `nextStepId`, set `completedAt` | manual confirmations |
-| Ingestion (PDF → workflow) | — | — | ✔ |
-| Gemini gateway | — | — | ✔ |
-| Verification judge + rule engine | — | — | ✔ |
-| Heartbeat / observe / overlays | — | — | ✔ |
-| Voice adapter (Live + fallback) | — | — | ✔ |
-| Report | — | — | ✔ |
-| Firebase Auth / Firestore / GCS / Cloud Run | — | replace infra | ✔ |
-| FAR evaluation script | — | — | ✔ |
-| Video ingestion | — | — | PHASE 2 |
+| Area | Status |
+|---|---|
+| Knowledge ingestion (PDF → draft steps, expert review, publish) | ✔ Gemini 3.5 Flash, Zod-validated, status saved and polled |
+| Workflow editor (steps, criteria, manual checks, media) | ✔ |
+| Attempts, resume, step progression (advances only on an approved check) | ✔ |
+| Camera, quality gate, heartbeat (change-driven looks, single flight, pauses) | ✔ |
+| Observer: Gemini Live (default) plus Flash Lite confirmations, cross-check every 15 s, fallback | ✔ (`?observer=live`; `heartbeat` = Flash Lite only) |
+| Two-stage look (parts report → text judge) with deterministic mistake priority | ✔ |
+| Spatial guidance: boxes, arrows, markers, red mistake marker, local point tracking | ✔ (canvas, `components/live/guidance/`) |
+| Verification judge plus rule engine ("Check my step", manual confirmations) | ✔ |
+| Voice (`speechSynthesis`: queue, no repeats, captions) | ✔; Gemini Live voice not built |
+| Completion report | Partial: "Task complete" screen only, no per-step report |
+| Deployment: Cloud Run, Cloud SQL, Cloud Storage, Secret Manager, Firebase Hosting | ✔ `deploy/deploy.sh` (§13) |
+| Firestore and Firebase Auth | ✗ planned |
+| Video ingestion | Phase 2 |
 
-**Order (Dec 6–10):**
-1. Fix progression + extend step schema + criteria editor.
-2. Gemini gateway + verification judge + rule engine on submitted photos ("Check my step").
-3. PDF upload + ingestion → editor.
-4. Heartbeat + observe + overlays + voice (TTS first, Live second).
-5. Firebase Auth/Firestore/GCS port + Cloud Run deploy (time-boxed, starts no later than Dec 8).
-6. Report + FAR test set (correct / incorrect / insufficient evidence × lighting/angle).
+## 13. Deployment
 
-Steps 1–2 and 3 can run in parallel across the team; 4 depends on 2; 5 is independent of 3–4 behind the repository seam.
+The steps and limits are in [deploy/README.md](../deploy/README.md).
+
+```
+Browser ──► Firebase Hosting (one domain)
+              ├─ /api/** ──► Cloud Run guidelens-api (NestJS) ──► Cloud SQL Postgres · Cloud Storage · Gemini API
+              └─ **      ──► Cloud Run guidelens-web (Next.js standalone)
+Browser ──► Gemini Live API directly (short-lived token issued by the api)
+```
+
+- One domain, so the session cookie is first-party. Hosting forwards only `__session`, which is why the api runs with `SESSION_COOKIE_NAME=__session`.
+- Secrets (Gemini key, database password, Cloud Storage HMAC keys, demo password) are kept in Secret Manager and mounted into Cloud Run.
+- Migrations run when the api starts. Demo users are created by a Cloud Run job (`guidelens-seed`).
+- Hosting proxies a request for at most 60 s. Manual generation can take longer, so the web app then follows the saved status.
+
+## 14. Evaluation evidence (what was demonstrated)
+
+All of these runs were driven end to end through the real app, using headless Chrome on a recorded video at natural speed. The full logs are in [spatial-guidance/README.md](spatial-guidance/README.md) §21–22.
+
+| Run | Input | Result |
+|---|---|---|
+| Arduino run 3 | Nano assembly video, 11 steps | Step 1 approved 8.5 s after the part was placed. Verify correctly rejected an early "ready" caused by an intro shot of the finished board. |
+| Arduino run 5 | Same video, Live + Flash Lite | Steps 1–2 approved in the 2-minute video. When Flash Lite failed (503), Live answered and guidance continued. No false mistakes and no wrong arrows. |
+| Arduino runs 6–8 | Slower 218 s video with a camera rotation | Gemini was degraded (503s, 5–11 s answers): 1–2 steps per run. This exposed and fixed two problems: Flash Lite, blind to a tiny part, cancelled Live's "looks done"; and our retries stretched slow calls up to about 73 s (looks) and about 3 min (checks). |
+| Finger tests (runs 1–3, real camera) | Raise and fold fingers | Part-level arrows, the red wrong-finger marker with deterministic priority, and two-look confirmation. |
+
+**Not yet demonstrated:**
+- A wrong placement in the Arduino video (the red marker on a real object).
+- A full 11-step run in one session.
+- A real-camera Arduino run.
+- A false-acceptance-rate measurement on a photo set.

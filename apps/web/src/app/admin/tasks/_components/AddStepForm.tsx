@@ -9,11 +9,17 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { createStepSchema, type CreateStepInput } from '@guidelens/shared';
 import { useTaskActions } from '@/lib/tasks';
-import { StepFields, toStepInput, type StepErrors, type StepValues } from './StepFields';
+import { EMPTY_STEP as EMPTY, StepFields, toStepInput, type StepErrors, type StepValues } from './StepFields';
 
-const EMPTY: StepValues = { title: '', instruction: '', expectedResult: '' };
-
-export function AddStepForm({ taskId, nextNumber }: { taskId: string; nextNumber: number }) {
+export function AddStepForm({
+  taskId,
+  nextNumber,
+  manualUrlAt,
+}: {
+  taskId: string;
+  nextNumber: number;
+  manualUrlAt?: (page: number) => string | null;
+}) {
   const { addStep } = useTaskActions(taskId);
   const [values, setValues] = useState<StepValues>(EMPTY);
   const [errors, setErrors] = useState<StepErrors>({});
@@ -37,7 +43,7 @@ export function AddStepForm({ taskId, nextNumber }: { taskId: string; nextNumber
       </Typography>
       <Stack spacing={2}>
         {addStep.error && <Alert severity="error">{addStep.error.message}</Alert>}
-        <StepFields values={values} errors={errors} onChange={setValues} disabled={addStep.isPending} />
+        <StepFields values={values} errors={errors} onChange={setValues} disabled={addStep.isPending} manualUrlAt={manualUrlAt} />
         <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
           <Button
             type="submit"

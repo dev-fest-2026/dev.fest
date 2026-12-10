@@ -3,13 +3,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CreateStepInput,
   CreateTaskInput,
+  GenerateWorkflowInput,
+  IngestionState,
+  PublishTaskInput,
   TaskDetail,
   TaskStatus,
   TaskSummary,
   UpdateStepInput,
   UpdateTaskInput,
 } from '@guidelens/shared';
-import { api } from './api';
+import { ApiError, api } from './api';
 
 export const taskKeys = {
   all: ['tasks'] as const,
@@ -25,7 +28,12 @@ export function useTaskList(status?: TaskStatus) {
 }
 
 export function useTask(id: string) {
-  return useQuery({ queryKey: taskKeys.detail(id), queryFn: () => api<TaskDetail>(`/tasks/${id}`) });
+  return useQuery({
+    queryKey: taskKeys.detail(id),
+    queryFn: () => api<TaskDetail>(`/tasks/${id}`),
+    // A manual is being processed (maybe from another tab or before a reload): watch for the result.
+    refetchInterval: (query) => (query.state.data?.ingestion?.status === 'processing' ? 5000 : false),
+  });
 }
 
 export function useCreateTask() {
@@ -56,7 +64,9 @@ export function useTaskActions(id: string) {
 
   return {
     update: useAction((input: UpdateTaskInput) => api<TaskDetail>(base, { method: 'PATCH', json: input })),
-    publish: useAction(() => api<TaskDetail>(`${base}/publish`, { method: 'POST' })),
+    publish: useAction(() =>
+      api<TaskDetail>(`${base}/publish`, { method: 'POST', json: { reviewConfirmed: true } satisfies PublishTaskInput }),
+    ),
     toDraft: useAction(() => api<TaskDetail>(`${base}/draft`, { method: 'POST' })),
     archive: useAction(() => api<TaskDetail>(`${base}/archive`, { method: 'POST' })),
     addStep: useAction((input: CreateStepInput) => api<TaskDetail>(`${base}/steps`, { method: 'POST', json: input })),
@@ -70,6 +80,27 @@ export function useTaskActions(id: string) {
     attachMedia: useAction(({ stepId, mediaId }: { stepId: string; mediaId: string }) =>
       api<TaskDetail>(`${base}/steps/${stepId}/media`, { method: 'POST', json: { mediaId } }),
     ),
+    /** Manual → draft steps (Gemini). Waits for the result, up to a few minutes. */
+    generate: useMutation({
+      mutationFn: async (input: GenerateWorkflowInput) => {
+        try {
+          return await api<TaskDetail>(`${base}/generate`, { method: 'POST', json: input });
+        } catch (error) {
+          // A proxy in front of the API (Firebase Hosting: 60 s) can cut the request off while the
+          // API keeps generating: follow the saved status instead of reporting a failure.
+          if (!(error instanceof ApiError) || (error.status !== 502 && error.status !== 504)) throw error;
+          for (let i = 0; i < 60; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+            const state = await api<IngestionState>(`${base}/ingestion`);
+            if (state.status !== 'processing') return api<TaskDetail>(base);
+          }
+          throw error;
+        }
+      },
+      onSuccess: done,
+      // A failed generation is saved on the task (status, source manual): reload it.
+      onError: () => void qc.invalidateQueries({ queryKey: taskKeys.detail(id) }),
+    }),
     detachMedia: useAction(({ stepId, mediaId }: { stepId: string; mediaId: string }) =>
       api<TaskDetail>(`${base}/steps/${stepId}/media/${mediaId}`, { method: 'DELETE' }),
     ),

@@ -1,0 +1,20 @@
+# Builds the api and web images from the repository root (gcloud builds submit --config deploy/cloudbuild.yaml).
+substitutions:
+  _REGION: asia-south1
+  _REPO: guidelens
+steps:
+  - name: gcr.io/cloud-builders/docker
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '-f', 'apps/api/Dockerfile', '--target', 'runner',
+           '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api:latest', '.']
+  - name: gcr.io/cloud-builders/docker
+    env: ['DOCKER_BUILDKIT=1']
+    # The web app calls the API on its own site: Firebase Hosting sends /api/** to the api service.
+    args: ['build', '-f', 'apps/web/Dockerfile', '--target', 'runner', '--build-arg', 'NEXT_PUBLIC_API_URL=/api',
+           '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/web:latest', '.']
+images:
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/api:latest'
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/web:latest'
+options:
+  machineType: E2_HIGHCPU_8
+timeout: 1800s

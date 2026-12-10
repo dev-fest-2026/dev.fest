@@ -13,17 +13,21 @@ import {
   MEDIA_LIMITS,
   mediaKindForContentType,
   type MediaAsset,
+  type MediaKind,
   type MediaRejected,
 } from '@guidelens/shared';
 import { ApiError, uploadFile } from '@/lib/api';
 import { CheckList } from './CheckList';
 import { formatBytes } from './format';
 
-const ACCEPT = [...MEDIA_LIMITS.image.contentTypes, ...MEDIA_LIMITS.video.contentTypes].join(',');
-const LIMITS_TEXT =
-  `JPEG, PNG or WebP up to ${formatBytes(MEDIA_LIMITS.image.maxBytes)} · ` +
-  `MP4, WebM or MOV up to ${formatBytes(MEDIA_LIMITS.video.maxBytes)} and ${MEDIA_LIMITS.video.maxDurationSeconds} s · ` +
-  `at least ${MEDIA_LIMITS.image.minWidth}×${MEDIA_LIMITS.image.minHeight}`;
+const VISUAL: MediaKind[] = ['image', 'video'];
+const LIMITS_TEXT: Record<MediaKind, string> = {
+  image: `JPEG, PNG or WebP up to ${formatBytes(MEDIA_LIMITS.image.maxBytes)}`,
+  video: `MP4, WebM or MOV up to ${formatBytes(MEDIA_LIMITS.video.maxBytes)} and ${MEDIA_LIMITS.video.maxDurationSeconds} s`,
+  pdf: `PDF up to ${formatBytes(MEDIA_LIMITS.pdf.maxBytes)} and ${MEDIA_LIMITS.pdf.maxPages} pages`,
+};
+const SIZE_TEXT = `at least ${MEDIA_LIMITS.image.minWidth}×${MEDIA_LIMITS.image.minHeight}`;
+const KIND_WORDS: Record<MediaKind, string> = { image: 'photo', video: 'video', pdf: 'PDF manual' };
 
 interface Item {
   key: string;
@@ -39,13 +43,23 @@ interface MediaUploaderProps {
   disabled?: boolean;
   /** What the drop zone is for, read by screen readers. */
   label?: string;
+  /** Which kinds of file this drop zone takes. Default: photos and videos. */
+  kinds?: MediaKind[];
 }
 
 /**
  * Drop zone + file picker. Files go up one at a time with a progress bar; the server's
  * checks decide. A rejected file shows which checks failed.
  */
-export function MediaUploader({ onUploaded, disabled = false, label = 'Reference photo or video' }: MediaUploaderProps) {
+export function MediaUploader({
+  onUploaded,
+  disabled = false,
+  label = 'Reference photo or video',
+  kinds = VISUAL,
+}: MediaUploaderProps) {
+  const accept = kinds.flatMap((k) => MEDIA_LIMITS[k].contentTypes).join(',');
+  const words = kinds.map((k) => KIND_WORDS[k]).join(' or ');
+  const limits = [...kinds.map((k) => LIMITS_TEXT[k]), ...(kinds.includes('image') ? [SIZE_TEXT] : [])].join(' · ');
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -62,7 +76,8 @@ export function MediaUploader({ onUploaded, disabled = false, label = 'Reference
       setItems((list) => [...list, { key, name: file.name, progress: 0 }]);
 
       // Quick local pre-check; the server's checks are the ones that count.
-      if (file.type && !mediaKindForContentType(file.type)) {
+      const kind = file.type ? mediaKindForContentType(file.type) : null;
+      if (file.type && (!kind || !kinds.includes(kind))) {
         patch(key, { error: 'This file type is not supported' });
         continue;
       }
@@ -74,7 +89,7 @@ export function MediaUploader({ onUploaded, disabled = false, label = 'Reference
         if (error instanceof ApiError && error.status === 422 && isRejected(error.body)) {
           patch(key, { rejected: error.body });
         } else if (error instanceof ApiError && error.status === 415) {
-          patch(key, { error: 'This file is not a supported photo or video' });
+          patch(key, { error: `This file is not a supported ${words}` });
         } else if (error instanceof ApiError && error.status === 413) {
           patch(key, { error: 'This file is too large' });
         } else {
@@ -111,7 +126,7 @@ export function MediaUploader({ onUploaded, disabled = false, label = 'Reference
         }}
       >
         <CloudUploadOutlined color="action" aria-hidden />
-        <Typography sx={{ mt: 1 }}>Drop a photo or video, or</Typography>
+        <Typography sx={{ mt: 1 }}>Drop a {words}, or</Typography>
         <Button component="label" htmlFor={inputId} variant="outlined" size="small" disabled={disabled || busy} sx={{ mt: 1 }}>
           Browse
           <Box
@@ -119,7 +134,7 @@ export function MediaUploader({ onUploaded, disabled = false, label = 'Reference
             id={inputId}
             ref={inputRef}
             type="file"
-            accept={ACCEPT}
+            accept={accept}
             multiple
             aria-label={label}
             disabled={disabled || busy}
@@ -128,7 +143,7 @@ export function MediaUploader({ onUploaded, disabled = false, label = 'Reference
           />
         </Button>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
-          {LIMITS_TEXT}
+          {limits}
         </Typography>
       </Paper>
 

@@ -14,7 +14,25 @@ next-env.d.ts
 .env.production
 .env.docker
 
+# local file storage (STORAGE_DRIVER=local): uploaded media, never committed
+apps/api/.storage/
+
 # IDE / OS
 .idea
 .vscode
 .DS_Store
+
+# Test photos for the vision evaluation (people's hands): kept local unless the team decides to share them
+docs/visual-perception/photos/*
+!docs/visual-perception/photos/.gitkeep
+# Raw Gemini answers from scripts/eval-vision.mjs --save
+apps/api/vision-results*.json
+
+# Local AI-assistant notes and tool config (not part of the product)
+.claude/
+memory/
+AGENTS.md
+CLAUDE.md
+docs/TODO.md
+docs/ARCHITECTURE-CHANGES.md
+*.mp4

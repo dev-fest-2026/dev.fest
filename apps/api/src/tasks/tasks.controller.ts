@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import {
   attachMediaSchema,
+  publishTaskSchema,
   createStepSchema,
   createTaskSchema,
   listTasksQuerySchema,
@@ -22,6 +23,7 @@ import {
   updateStepSchema,
   updateTaskSchema,
   type AttachMediaInput,
+  type PublishTaskInput,
   type CreateStepInput,
   type CreateTaskInput,
   type ListTasksQuery,
@@ -34,6 +36,8 @@ import {
 } from '@guidelens/shared';
 import { CurrentUser } from '@nestjs/authentication';
 import { Roles } from '../auth/roles.decorator.js';
+import { isStaff } from '../media/media.service.js';
+import type { Task } from './task.entity.js';
 import { toTaskDetail, toTaskSummary } from './tasks.mapper.js';
 import { TasksService } from './tasks.service.js';
 
@@ -42,6 +46,10 @@ const uuid = new ParseUUIDPipe();
 @Controller('tasks')
 export class TasksController {
   constructor(private readonly tasks: TasksService) {}
+
+  private detail(user: PublicUser, task: Task): TaskDetail {
+    return toTaskDetail(task, isStaff(user));
+  }
 
   /** Staff: every task (filter by ?status=). Interns: published only. */
   @Get()
@@ -55,7 +63,7 @@ export class TasksController {
 
   @Get(':id')
   async get(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.get(id, user));
+    return this.detail(user, await this.tasks.get(id, user));
   }
 
   @Roles('admin', 'instructor')
@@ -64,7 +72,7 @@ export class TasksController {
     @Body({ schema: createTaskSchema }) body: CreateTaskInput,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.create(body, user));
+    return this.detail(user, await this.tasks.create(body, user));
   }
 
   @Roles('admin', 'instructor')
@@ -74,7 +82,7 @@ export class TasksController {
     @Body({ schema: updateTaskSchema }) body: UpdateTaskInput,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.update(id, body, user));
+    return this.detail(user, await this.tasks.update(id, body, user));
   }
 
   @Roles('admin', 'instructor')
@@ -87,22 +95,27 @@ export class TasksController {
   @Roles('admin', 'instructor')
   @Post(':id/publish')
   @HttpCode(HttpStatus.OK)
-  async publish(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser) {
-    return toTaskDetail(await this.tasks.publish(id, user));
+  async publish(
+    @Param('id', uuid) id: string,
+    // Validated only: a request without the confirmation is a 400.
+    @Body({ schema: publishTaskSchema }) _body: PublishTaskInput,
+    @CurrentUser() user: PublicUser,
+  ) {
+    return this.detail(user, await this.tasks.publish(id, user));
   }
 
   @Roles('admin', 'instructor')
   @Post(':id/draft')
   @HttpCode(HttpStatus.OK)
   async toDraft(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser) {
-    return toTaskDetail(await this.tasks.toDraft(id, user));
+    return this.detail(user, await this.tasks.toDraft(id, user));
   }
 
   @Roles('admin', 'instructor')
   @Post(':id/archive')
   @HttpCode(HttpStatus.OK)
   async archive(@Param('id', uuid) id: string, @CurrentUser() user: PublicUser) {
-    return toTaskDetail(await this.tasks.archive(id, user));
+    return this.detail(user, await this.tasks.archive(id, user));
   }
 
   // ---- steps ----
@@ -114,7 +127,7 @@ export class TasksController {
     @Body({ schema: createStepSchema }) body: CreateStepInput,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.addStep(id, body, user));
+    return this.detail(user, await this.tasks.addStep(id, body, user));
   }
 
   @Roles('admin', 'instructor')
@@ -124,7 +137,7 @@ export class TasksController {
     @Body({ schema: reorderStepsSchema }) body: ReorderStepsInput,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.reorderSteps(id, body.stepIds, user));
+    return this.detail(user, await this.tasks.reorderSteps(id, body.stepIds, user));
   }
 
   @Roles('admin', 'instructor')
@@ -135,7 +148,7 @@ export class TasksController {
     @Body({ schema: updateStepSchema }) body: UpdateStepInput,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.updateStep(id, stepId, body, user));
+    return this.detail(user, await this.tasks.updateStep(id, stepId, body, user));
   }
 
   @Roles('admin', 'instructor')
@@ -145,7 +158,7 @@ export class TasksController {
     @Param('stepId', uuid) stepId: string,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.removeStep(id, stepId, user));
+    return this.detail(user, await this.tasks.removeStep(id, stepId, user));
   }
 
   @Roles('admin', 'instructor')
@@ -156,7 +169,7 @@ export class TasksController {
     @Body({ schema: attachMediaSchema }) body: AttachMediaInput,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.attachMedia(id, stepId, body.mediaId, user));
+    return this.detail(user, await this.tasks.attachMedia(id, stepId, body.mediaId, user));
   }
 
   @Roles('admin', 'instructor')
@@ -167,6 +180,6 @@ export class TasksController {
     @Param('mediaId', uuid) mediaId: string,
     @CurrentUser() user: PublicUser,
   ): Promise<TaskDetail> {
-    return toTaskDetail(await this.tasks.detachMedia(id, stepId, mediaId, user));
+    return this.detail(user, await this.tasks.detachMedia(id, stepId, mediaId, user));
   }
 }

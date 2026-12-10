@@ -31,6 +31,7 @@
     "db:seed:prod": "node dist/database/seeds/seed.js"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "@guidelens/shared": "workspace:*",
     "@nestjs/authentication": "^1.0.0",
     "@nestjs/common": "^12.0.1",
@@ -41,6 +42,7 @@
     "@nestjs/typeorm": "^12.0.3",
     "image-size": "^2.3.0",
     "mediainfo.js": "^0.3.9",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",

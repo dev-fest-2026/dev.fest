@@ -10,7 +10,6 @@ import {
   type Relation,
 } from 'typeorm';
 import { MediaAsset } from '../media/media-asset.entity.js';
-import { TaskStep } from '../tasks/task-step.entity.js';
 import { User } from '../users/user.entity.js';
 import { Attempt } from './attempt.entity.js';
 
@@ -28,12 +27,9 @@ export class StepSubmission {
   @JoinColumn({ name: 'attempt_id' })
   attempt?: Relation<Attempt>;
 
+  /** A step id of the attempt's pinned version (no foreign key: draft edits must not delete proof). */
   @Column({ name: 'step_id', type: 'uuid' })
   stepId: string;
-
-  @ManyToOne(() => TaskStep, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'step_id' })
-  step?: Relation<TaskStep>;
 
   @Column({ name: 'media_id', type: 'uuid' })
   mediaId: string;

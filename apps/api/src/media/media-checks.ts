@@ -12,6 +12,8 @@ export interface MediaFacts {
   width: number | null;
   height: number | null;
   durationSeconds: number | null;
+  /** PDFs only. */
+  pageCount?: number | null;
   /** The file parsed as the kind it claims (an image with dimensions, a video with a video track). */
   readable: boolean;
 }
@@ -49,14 +51,20 @@ export function evaluateMedia(facts: MediaFacts): MediaCheckResult[] {
       : `The file could not be read as a ${facts.kind} — it may be damaged`,
   });
 
+  if (facts.kind === 'pdf') {
+    checks.push(pageCheck(facts.pageCount ?? null));
+    return checks;
+  }
+
+  const visual = MEDIA_LIMITS[facts.kind];
   if (facts.width !== null && facts.height !== null) {
-    const ok = facts.width >= limits.minWidth && facts.height >= limits.minHeight;
+    const ok = facts.width >= visual.minWidth && facts.height >= visual.minHeight;
     checks.push({
       id: 'min-resolution',
       passed: ok,
       message: ok
         ? `${facts.width}×${facts.height}`
-        : `${facts.width}×${facts.height} is below the minimum ${limits.minWidth}×${limits.minHeight}`,
+        : `${facts.width}×${facts.height} is below the minimum ${visual.minWidth}×${visual.minHeight}`,
     });
   } else {
     checks.push({
@@ -88,6 +96,26 @@ export function evaluateMedia(facts: MediaFacts): MediaCheckResult[] {
   }
 
   return checks;
+}
+
+function pageCheck(pageCount: number | null): MediaCheckResult {
+  const max = MEDIA_LIMITS.pdf.maxPages;
+  if (pageCount === null) return { id: 'max-pages', passed: false, message: 'The page count could not be read' };
+  const ok = pageCount >= 1 && pageCount <= max;
+  return {
+    id: 'max-pages',
+    passed: ok,
+    message: ok ? `${pageCount} pages (limit ${max})` : `${pageCount} pages — manuals can have 1 to ${max} pages`,
+  };
+}
+
+/**
+ * Signatures @nestjs/storage's built-in detection does not cover: PDF and video.
+ * PDF: `%PDF-` at byte 0.
+ */
+export function detectExtraType(bytes: Buffer): string | undefined {
+  if (bytes.length >= 5 && bytes.toString('latin1', 0, 5) === '%PDF-') return 'application/pdf';
+  return detectVideoType(bytes);
 }
 
 /**

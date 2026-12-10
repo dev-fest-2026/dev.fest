@@ -4,6 +4,7 @@ import { UserSession } from '../auth/user-session.entity.js';
 import { MediaAsset } from '../media/media-asset.entity.js';
 import { StepMedia } from '../tasks/step-media.entity.js';
 import { TaskStep } from '../tasks/task-step.entity.js';
+import { TaskVersion } from '../tasks/task-version.entity.js';
 import { Task } from '../tasks/task.entity.js';
 import { User } from '../users/user.entity.js';
 
@@ -13,6 +14,7 @@ export const ENTITIES = [
   UserSession,
   Task,
   TaskStep,
+  TaskVersion,
   StepMedia,
   MediaAsset,
   Attempt,

@@ -1,3 +1,4 @@
+import type { VerificationCriterion } from '@guidelens/shared';
 import {
   Column,
   CreateDateColumn,
@@ -39,6 +40,31 @@ export class TaskStep {
   /** What "done" looks like — used by the reviewer now and the AI check later. */
   @Column({ name: 'expected_result', type: 'text', nullable: true })
   expectedResult: string | null;
+
+  // ---- knowledge (docs/ARCHITECTURE.md §7.2), filled by ingestion or the editor ----
+
+  @Column({ name: 'required_objects', type: 'jsonb', default: () => "'[]'" })
+  requiredObjects: string[];
+
+  @Column({ name: 'required_tools', type: 'jsonb', default: () => "'[]'" })
+  requiredTools: string[];
+
+  @Column({ name: 'verification_criteria', type: 'jsonb', default: () => "'[]'" })
+  verificationCriteria: VerificationCriterion[];
+
+  @Column({ name: 'manual_checks', type: 'jsonb', default: () => "'[]'" })
+  manualChecks: string[];
+
+  @Column({ name: 'common_mistakes', type: 'jsonb', default: () => "'[]'" })
+  commonMistakes: string[];
+
+  /** 1-based page of the source manual. */
+  @Column({ name: 'reference_page', type: 'int', nullable: true })
+  referencePage: number | null;
+
+  /** Step ids of the same task that must be done first. */
+  @Column({ name: 'depends_on', type: 'jsonb', default: () => "'[]'" })
+  dependsOn: string[];
 
   @OneToMany(() => StepMedia, (link) => link.step)
   media?: Relation<StepMedia[]>;

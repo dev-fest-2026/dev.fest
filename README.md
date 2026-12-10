@@ -1,8 +1,80 @@
-# GuideLens — monorepo
+# GuideLens AI
 
-Camera-guided, step-by-step training for interns (MVP).
+**An AI coach that watches through the camera while you do a physical task, guides you step by step, catches mistakes, and checks each step before you move on.**
 
-**Status:** Phase 1 (foundations) done — login + roles, file storage, database schema, demo data. Next: Phase 2 (admin task editor + verified uploads).
+1. **Knowledge ingestion:** an instructor uploads a PDF manual. Gemini drafts the steps, each with checks a camera can verify. An expert reviews and publishes them.
+2. **Live guidance:** the learner points a phone or laptop camera at the work.
+   - Gemini Live reports the parts it sees, and a text judge decides what that means.
+   - Arrows, boxes and a red mistake marker are drawn on the parts, and voice gives short instructions. Graphics follow the part between looks.
+   - A second model (Flash Lite) confirms "looks done" and mistakes before anything is said.
+3. **Verification:** "Check my step" sends a sharp photo to Gemini Flash. A rule engine approves the step, rejects it, or asks for manual checks, and only an approval moves the learner on.
+
+Built on Google: Gemini (Flash, Flash Lite, Live), Cloud Run, Cloud SQL, Cloud Storage, Secret Manager and Firebase Hosting.
+
+- Architecture, demonstrated results and limitations: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (§11–14). Diagram: [docs/architecture.drawio](docs/architecture.drawio) (open in [app.diagrams.net](https://app.diagrams.net)).
+- Deployment: [deploy/README.md](deploy/README.md).
+
+**Status (2026-12-10):** working end-to-end prototype, deployed. Firestore and Firebase Auth are planned and not built; data is on Cloud SQL Postgres (ARCHITECTURE.md §11).
+
+**Branches:** `main` is the submitted, stable version. Day-to-day work happens on `development` and reaches `main` through pull requests (latest: [#3](https://github.com/dev-fest-2026/dev.fest/pull/3)). The live site is deployed from the same code.
+
+## Try it live
+
+**https://gdp-event-uxs75y.web.app** (any modern browser; allow camera access when asked)
+
+| Role | Email | Password | What you can do |
+|---|---|---|---|
+| Instructor | `instructor@guidelens.local` | `DjRTOWC5kfHJ8cO` | Upload a manual, review and publish steps |
+| Intern | `intern@guidelens.local` | `DjRTOWC5kfHJ8cO` | Do a task with live camera guidance |
+| Admin | `admin@guidelens.local` | `DjRTOWC5kfHJ8cO` | Same as instructor |
+
+These are prototype demo accounts. A demo task, **"Remove and refit a car wheel"** (5 steps), is already published.
+
+## Demo videos
+
+Recorded runs of the full loop on an Arduino Nano assembly task, played to the app at natural speed:
+
+| File | What it shows |
+|---|---|
+| `GuideLens-arduino-highlights-2min.mp4` | 2-minute cut: guidance, arrows and step approval |
+| `GuideLens-arduino-highlights.mp4` | Longer highlights |
+| `GuideLens-arduino-demo.mp4` | Full run |
+
+The videos are kept outside git (too large for the repository); ask the team for the shared links.
+
+## How to use GuideLens (step-by-step guide)
+
+### A. Instructor: turn a manual into a guided task
+
+1. Sign in as the **instructor** → **Tasks** → **New task**. Give it a title and description.
+2. In the task, upload the **Assembly manual (PDF)**. Gemini reads it and shows **Generating steps** (usually under a minute; the page keeps checking even if it takes longer).
+3. **Review every step** (*Expert review needed*). For each step check the **instruction**, **what "done" looks like**, the **manual page**, and the **workflow checks**: the things a camera can see (a part present, in the right place, facing the right way). Tick **Required** on the checks a step must pass. Add **manual checks** for things the camera cannot see (for example "screw is tight").
+4. Optionally attach reference photos to a step; they help Gemini tell similar parts apart.
+5. **Publish**. Publishing is blocked until every step has at least one required check. To edit a published task, unpublish it; learners already in progress keep the version they started.
+
+### B. Intern: do the task with the camera
+
+1. Sign in as the **intern** → **Your tasks** → open a task → **Start task** (or **Continue** to resume).
+2. Allow camera access and point the camera at the work area. Keep the parts in view and the light good. A phone held steady or a laptop webcam both work.
+3. Work normally. Every few seconds the app looks at the camera when the picture changes:
+   - **boxes and labels** mark the parts it found, and an **arrow** shows what to move and which way;
+   - a **red marker** and **"Fix this"** appear on a wrongly placed part, with a spoken correction;
+   - **"Can't see it clearly"** means: move closer, add light, or hold still.
+   It stays silent while things go fine.
+4. When the step looks done (green boxes, **"Looks done"**) or whenever you think it is, press **Check my step**. A sharp photo is checked against each required check:
+   - **Step approved** → the next step opens automatically;
+   - a failed check → read the reason, fix it, and check again;
+   - asked to confirm → answer the manual checks (yes/no);
+   - unclear photo → **Retake photo** from a better angle.
+5. After the last step you see **Task complete**. You can close the app at any time and continue later from the same step.
+
+Only an approved check moves you forward: the AI suggests, the rule engine decides.
+
+### Tips for good results
+
+- Show the whole work area first, then the parts the step is about.
+- Avoid strong backlight and very fast hand movements; hold still for a moment when a step is finished.
+- The free Gemini quota is small: if checks start failing with "busy", wait a minute and try again.
 
 | Part | Tech | Path | Port |
 |---|---|---|---|
@@ -88,7 +160,7 @@ pnpm test:e2e    # needs the DB running
 - Roles: `admin`, `instructor` (both "staff": manage guides, review work), `intern`.
 - Logins posted from websites not in `CORS_ORIGIN` are refused (CSRF protection).
 
-Demo users (dev seed): `admin@guidelens.local`, `instructor@guidelens.local`, `intern@guidelens.local`. Their shared password is `SEED_USER_PASSWORD` in `apps/api/.env.development` (local dev only).
+Demo users (dev seed): `admin@guidelens.local`, `instructor@guidelens.local`, `intern@guidelens.local`. Locally their shared password is `SEED_USER_PASSWORD` in `apps/api/.env.development`; on the deployed site it is the one under [Try it live](#try-it-live) (Secret Manager `seed-user-password`).
 
 | Method | Path | Who |
 |---|---|---|

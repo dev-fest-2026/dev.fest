@@ -1,6 +1,0 @@
-- ⚠️ [GuideLens prototype plan](guidelens-prototype-plan.md) — DEADLINE 2026-12-10: build manuals-only ingestion (phase 1) first, defer video ingestion to phase 2
-- ⚠️ [GuideLens baseline](guidelens-baseline.md) — teammate's scaffold = the project base we build on; what to keep, replace, and still build
-- [GuideLens overview](guidelens-overview.md) — DevFest product: goal, 3 modules, 6 components, positioning (Google stack)
-- [GuideLens stack](guidelens-stack.md) — final stack: Next.js + NestJS + Gemini + Firestore/Cloud Storage/Firebase Auth (competition-required), data model, screens
-- [GuideLens critical parts](guidelens-critical-parts.md) — 3 pillars, schema+check types, verification engine, heartbeat loop, build order, metrics, risks
-- [GuideLens demos](guidelens-demos.md) — model vehicle (video) + small furniture (PDF) demos

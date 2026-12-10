@@ -1,7 +1,7 @@
 import { INestApplication, StandardSchemaValidationPipe, type Type } from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
 import type { UserRole } from '@guidelens/shared';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
@@ -11,11 +11,17 @@ import { User } from '../../src/users/user.entity.js';
 export const PASSWORD = 'e2e-password-1';
 
 /** Boots the whole app like main.ts does (prefix + validation), on the test DB and in-memory storage. */
-export async function createTestApp(extraControllers: Type[] = []): Promise<INestApplication<App>> {
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-    controllers: extraControllers,
-  }).compile();
+export async function createTestApp(
+  extraControllers: Type[] = [],
+  /** e.g. replace the Gemini gateway with a stub. */
+  configure: (builder: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
+): Promise<INestApplication<App>> {
+  const moduleRef = await configure(
+    Test.createTestingModule({
+      imports: [AppModule],
+      controllers: extraControllers,
+    }),
+  ).compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new StandardSchemaValidationPipe());

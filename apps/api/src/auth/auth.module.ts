@@ -16,6 +16,8 @@ import { UserSession } from './user-session.entity.js';
         session: {
           absoluteTtl: (process.env.SESSION_ABSOLUTE_TTL ?? '7d') as Duration,
           idleTtl: (process.env.SESSION_IDLE_TTL ?? '1d') as Duration,
+          // Firebase Hosting forwards only a cookie named __session to Cloud Run (deploy/README.md).
+          cookieName: process.env.SESSION_COOKIE_NAME || undefined,
           cookie: {
             // Browsers accept Secure cookies on http://localhost. Set false only for plain HTTP on another host.
             secure: process.env.SESSION_COOKIE_SECURE !== 'false',

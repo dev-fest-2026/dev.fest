@@ -8,6 +8,7 @@ export const MEDIA_CHECK_IDS = [
   'readable',
   'min-resolution',
   'max-duration',
+  'max-pages',
 ] as const;
 export type MediaCheckId = (typeof MEDIA_CHECK_IDS)[number];
 
@@ -28,6 +29,8 @@ export const mediaAssetSchema = z.object({
   width: z.number().nullable(),
   height: z.number().nullable(),
   durationSeconds: z.number().nullable(),
+  /** PDFs only. */
+  pageCount: z.number().int().nullable(),
   originalFilename: z.string().nullable(),
   checkResults: z.array(mediaCheckResultSchema),
   /** Relative API path that streams the file (send the session cookie). */
