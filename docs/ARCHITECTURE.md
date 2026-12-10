@@ -1,8 +1,7 @@
 # GuideLens AI — Prototype System Architecture
 
 > Status: architecture baseline for the DevFest prototype (deadline **2026-12-10**).
-> Sources reconciled: team memory/design notes (`memory/*.md`), the current codebase (`apps/web`, `apps/api`, `packages/shared`) as of commit `01fdf6b`.
-> Proposed visual-perception changes (Gemini Live observer, evidence frames, fallback) are recorded in [ARCHITECTURE-CHANGES.md](ARCHITECTURE-CHANGES.md) until they are merged.
+> Sources reconciled: the team design notes, the current codebase (`apps/web`, `apps/api`, `packages/shared`) as of commit `01fdf6b`.
 > Legend used throughout: **[IMPL]** = exists in code today · **[MODIFY]** = exists, must change · **[NEW]** = proposed, not built · **[PHASE 2]** = deliberately deferred.
 
 ---

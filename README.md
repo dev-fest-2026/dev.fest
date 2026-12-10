@@ -16,6 +16,8 @@ Built on Google: Gemini (Flash, Flash Lite, Live), Cloud Run, Cloud SQL, Cloud S
 
 **Status (2026-12-10):** working end-to-end prototype, deployed. Firestore and Firebase Auth are planned and not built; data is on Cloud SQL Postgres (ARCHITECTURE.md §11).
 
+**Branches:** `main` is the submitted, stable version. Day-to-day work happens on `development` and reaches `main` through pull requests (latest: [#3](https://github.com/dev-fest-2026/dev.fest/pull/3)). The live site is deployed from the same code.
+
 ## Try it live
 
 **https://gdp-event-uxs75y.web.app** (any modern browser; allow camera access when asked)

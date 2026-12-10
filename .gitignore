@@ -27,3 +27,12 @@ docs/visual-perception/photos/*
 !docs/visual-perception/photos/.gitkeep
 # Raw Gemini answers from scripts/eval-vision.mjs --save
 apps/api/vision-results*.json
+
+# Local AI-assistant notes and tool config (not part of the product)
+.claude/
+memory/
+AGENTS.md
+CLAUDE.md
+docs/TODO.md
+docs/ARCHITECTURE-CHANGES.md
+*.mp4

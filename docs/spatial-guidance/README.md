@@ -2,7 +2,7 @@
 
 > Branch `experiment/spatial-guidance` (from `experiment/combined-perception`). Status: **Phase 0
 > done, nothing implemented yet.** Statuses below were checked against the code and tests, not the
-> plans. Related: [ARCHITECTURE.md](../ARCHITECTURE.md), [ARCHITECTURE-CHANGES.md](../ARCHITECTURE-CHANGES.md).
+> plans. Related: [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## 1. Intended experience
 
@@ -114,7 +114,7 @@ one non-finger task.
 - Gemini point/box accuracy on small parts (fingers) is unknown: the main risk.
 - Coordinates refer to a frame 1.5–9 s old; tracking must bridge that gap from the captured frame.
 - Hands are low-texture: LK points may be few; may need the box centre + motion of the box's points.
-- Time: deadline 2026-12-10, and Firebase + deploy is still open (docs/TODO.md item 1).
+- Time: deadline 2026-12-10, and Firebase + deploy is still open.
 
 ## 9. Phase 1 results: can Gemini locate parts? (2026-12-09)
 
