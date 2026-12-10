@@ -64,7 +64,7 @@ infra() {
   echo "== Secrets: Gemini key and demo-user password (from the local env files)"
   grep -h '^GEMINI_API_KEY=' "$ROOT/apps/api/.env.development.local" | tail -1 | cut -d= -f2- | tr -d '\r\n' | secret gemini-api-key
   if ! g secrets describe seed-user-password >/dev/null 2>&1; then
-    openssl rand -base64 12 | tr -d '/+=\n' | secret seed-user-password
+    openssl rand -base64 12 | tr -d '/+=\r\n' | secret seed-user-password
   fi
 }
 
