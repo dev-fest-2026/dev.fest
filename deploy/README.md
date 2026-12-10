@@ -35,6 +35,19 @@ Demo users are `admin@`, `instructor@` and `intern@guidelens.local`. Their share
 gcloud secrets versions access latest --secret seed-user-password --project <project-id>
 ```
 
+## Live deployment and checks (2026-12-10)
+
+The deployment is live at **https://gdp-event-uxs75y.web.app** (project `gdp-event-uxs75y`, region `asia-south1`). The results of the checks run through Hosting:
+
+| Check | Result |
+|---|---|
+| Pages and `/api/health` (database and storage) | 200 |
+| Login as admin, instructor and intern; `__session` cookie reaches the API | 200 |
+| Create task → add step → publish → start attempt → upload photo → submit | all 2xx, 0.3–1 s each |
+| "Check my step" (Gemini 3.5 Flash) on a real Arduino frame | APPROVED in 3.5 s; attempt completed |
+| PDF manual (4 MB) → generated steps | 12 steps in 46 s, Gemini 3.5 Flash, no fallback |
+| Gemini Live session token | issued in 0.7 s |
+
 ## Limits of this deployment
 
 | Limit | Effect |

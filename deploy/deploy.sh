@@ -28,7 +28,7 @@ secret() { # name, value on stdin: creates or adds a version
 
 infra() {
   echo "== APIs"
-  g services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
+  g services enable run.googleapis.com sqladmin.googleapis.com sql-component.googleapis.com secretmanager.googleapis.com \
     artifactregistry.googleapis.com cloudbuild.googleapis.com storage.googleapis.com firebasehosting.googleapis.com
 
   echo "== Artifact Registry"
@@ -70,7 +70,7 @@ infra() {
 
 images() {
   echo "== Build (Cloud Build, ~8 min)"
-  (cd "$ROOT" && g builds submit --config deploy/cloudbuild.yaml --substitutions "_REGION=$REGION,_REPO=$REPO" .)
+  [ -n "${SKIP_BUILD:-}" ] || (cd "$ROOT" && g builds submit --config deploy/cloudbuild.yaml --substitutions "_REGION=$REGION,_REPO=$REPO" .)
 
   CONN="$(g sql instances describe "$SQL" --format='value(connectionName)')"
   SITE="https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com"
@@ -86,7 +86,7 @@ images() {
 
   echo "== Seed demo users (once; safe to repeat)"
   g run jobs deploy guidelens-seed --image "$IMG/api:latest" --region "$REGION" --service-account "$SA" \
-    --set-cloudsql-instances "$CONN" --set-env-vars "^@^${API_ENV//,/@}" --set-secrets "$SECRETS" \
+    --set-cloudsql-instances "$CONN" --set-env-vars "^@^${API_ENV//,/@}@ALLOW_PROD_SEED=true" --set-secrets "$SECRETS" \
     --command node --args dist/database/seeds/seed.js
   g run jobs execute guidelens-seed --region "$REGION" --wait
 
