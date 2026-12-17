@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { AnchorTracker, TRACK_H, TRACK_W } from './anchors';
 
+import { resolveScene } from './layout';
+import type { Scene } from './scene';
+
 const W = TRACK_W;
 const H = TRACK_H;
 const SIZE = 40;
@@ -30,6 +33,40 @@ const boxAt = (px: number, py: number) => [(py / H) * 1000, (px / W) * 1000, ((p
 const centre = (b: number[]) => ({ x: ((b[1]! + b[3]!) / 2 / 1000) * W, y: ((b[0]! + b[2]!) / 2 / 1000) * H });
 
 describe('AnchorTracker', () => {
+  it('hides tracked and static overlays when video stalls, and requires a fresh look after a gap', () => {
+    const tr = new AnchorTracker();
+    const box = boxAt(40, 40);
+    const overlay: Scene = [
+      { kind: 'region', box, tone: 'guide', anchor: 'part' },
+      { kind: 'marker', at: [500, 500], tone: 'guide' },
+      { kind: 'badge', text: 'Looks done', tone: 'success' },
+      { kind: 'badge', text: 'Show the work area', tone: 'caution' },
+    ];
+    tr.push(frame(40, 40), 100);
+    expect(tr.seed('part', box, 100)).toBe(true);
+    tr.push(frame(42, 40), 200);
+    expect(resolveScene(overlay, tr, 250, 100)).toHaveLength(4);
+    expect(resolveScene(overlay, tr, 800, 100)).toEqual([overlay[3]]);
+
+    tr.push(frame(46, 40), 900);
+    expect(tr.get('part')).toBeNull();
+    expect(tr.seed('part', box, 100)).toBe(false);
+    expect(resolveScene(overlay, tr, 950, 100)).toEqual([overlay[3]]);
+    expect(tr.seed('part', boxAt(46, 40), 900)).toBe(true);
+    expect(resolveScene(overlay, tr, 950, 900)).toHaveLength(4);
+
+    tr.push(frame(40, 40), 850);
+    expect(resolveScene(overlay, tr, 1450, 900)).toEqual([overlay[3]]);
+  });
+
+  it('expires old guidance even if fresh video frames keep arriving', () => {
+    const tr = new AnchorTracker();
+    const overlay: Scene = [{ kind: 'marker', at: [500, 500], tone: 'guide' }];
+    const sample = frame(40, 40);
+    for (let t = 100; t <= 10_300; t += 300) tr.push(sample, t);
+    expect(resolveScene(overlay, tr, 10_310, 100)).toEqual([]);
+  });
+
   it('follows a moving part from the analysed frame to now, then frame by frame', () => {
     const tr = new AnchorTracker();
     for (let i = 0; i <= 10; i++) tr.push(frame(30 + i * 2, 30 + i), i * 100);

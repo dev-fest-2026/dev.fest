@@ -97,17 +97,17 @@ describe('anchored primitives', () => {
 
   it('are drawn where the tracker sees the part, and left out while it is lost', () => {
     const states: Record<string, unknown> = { panel: { box: [110, 120, 310, 320], origin: [100, 100, 300, 300], confidence: 0.8 } };
-    const tracker = { get: (id: string) => states[id] ?? null } as unknown as AnchorTracker;
+    const tracker = { canPlace: () => true, get: (id: string) => states[id] ?? null } as unknown as AnchorTracker;
     const scene: Scene = [
       { kind: 'region', box: [100, 100, 300, 300], tone: 'guide', anchor: 'panel' },
       { kind: 'marker', at: [50, 50], tone: 'wrong', anchor: 'lost' },
       { kind: 'marker', at: [50, 50], tone: 'guide' },
       { kind: 'badge', text: 'hi', tone: 'caution' },
     ];
-    const out = resolveScene(scene, tracker);
+    const out = resolveScene(scene, tracker, 100, 50);
     expect(out).toHaveLength(3);
     expect(out[0]).toMatchObject({ box: [110, 120, 310, 320] });
-    expect(resolveScene(scene, null).map((p) => p.kind)).toEqual(['marker', 'badge']);
+    expect(resolveScene(scene, null, 100, 50).map((p) => p.kind)).toEqual(['badge']);
   });
 
   it('highlights are tied to an anchor only when one is tracked', () => {

@@ -12,7 +12,7 @@ import { drawScene } from './draw';
 import { resolveScene } from './layout';
 import type { Scene } from './scene';
 
-export function GuidanceLayer({ scene, mirrored, tracker = null }: { scene: Scene; mirrored: boolean; tracker?: AnchorTracker | null }) {
+export function GuidanceLayer({ scene, mirrored, tracker = null, capturedAt }: { scene: Scene; mirrored: boolean; tracker?: AnchorTracker | null; capturedAt?: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -27,7 +27,7 @@ export function GuidanceLayer({ scene, mirrored, tracker = null }: { scene: Scen
         canvas.height = Math.round(height * dpr);
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawScene(ctx, resolveScene(scene, tracker), { width, height, mirrored });
+      drawScene(ctx, resolveScene(scene, tracker, performance.now(), capturedAt), { width, height, mirrored });
     };
     paint();
     const observer = new ResizeObserver(paint);
@@ -35,20 +35,23 @@ export function GuidanceLayer({ scene, mirrored, tracker = null }: { scene: Scen
     // Anchored graphics move with every tracker sample.
     let frame = 0;
     let seen = tracker?.version ?? 0;
-    const anchored = tracker && scene.some((p) => p.kind !== 'badge' && p.anchor);
+    const isFresh = () => capturedAt === undefined || !!tracker?.canPlace(performance.now(), capturedAt);
+    let fresh = isFresh();
     const tick = () => {
-      if (tracker && tracker.version !== seen) {
+      const canPlace = isFresh();
+      if (tracker && (tracker.version !== seen || canPlace !== fresh)) {
         seen = tracker.version;
+        fresh = canPlace;
         paint();
       }
       frame = requestAnimationFrame(tick);
     };
-    if (anchored) frame = requestAnimationFrame(tick);
+    if (tracker && scene.some((p) => p.kind !== 'badge' || p.tone !== 'caution')) frame = requestAnimationFrame(tick);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [scene, mirrored, tracker]);
+  }, [scene, mirrored, tracker, capturedAt]);
 
   return (
     <canvas

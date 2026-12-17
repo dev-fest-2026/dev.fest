@@ -66,7 +66,7 @@ export default function GuidancePreview() {
   const [status, setStatus] = useState('');
   const videoRef = useRef<HTMLVideoElement>(null);
   const isVideo = media?.kind === 'video';
-  const tracker = useAnchors(videoRef, isVideo);
+  const tracker = useAnchors(videoRef, media?.kind === 'video' ? media.url : null);
 
   useEffect(() => {
     const url = new URLSearchParams(window.location.search).get('video');

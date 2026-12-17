@@ -22,6 +22,8 @@ import type { GridBox } from './scene';
 
 export const TRACK_W = 160;
 export const TRACK_H = 120;
+/** Five missed samples at the normal 100 ms cadence break tracking continuity. */
+const FRAME_GAP_MS = 500;
 
 export interface AnchorOptions {
   /** Points followed per anchor. */
@@ -104,6 +106,7 @@ export class AnchorTracker {
   private readonly opts: AnchorOptions;
   private samples: Sample[] = [];
   private last: Gray[] | null = null;
+  private continuousSince = Infinity;
   private anchors = new Map<string, Anchor>();
   private parts = new Map<string, Part>();
   /** Increases with every sample, so a renderer knows when anchors may have moved. */
@@ -119,6 +122,14 @@ export class AnchorTracker {
 
   /** Add the newest grey sample (w×h, row-major 0–255) taken at time t (ms) and move every anchor to it. */
   push(gray: ArrayLike<number>, t: number): void {
+    const previous = this.samples.at(-1);
+    if (!Number.isFinite(t) || (previous && t <= previous.t)) return;
+    if (!previous || t - previous.t > FRAME_GAP_MS) {
+      this.clear();
+      this.samples = [];
+      this.last = null;
+      this.continuousSince = t;
+    }
     const data = Uint8ClampedArray.from(gray);
     const pyr = pyramid(this.gray(data), this.opts.levels);
     if (this.last) for (const [id, a] of this.anchors) if (!this.step(a, this.last, pyr)) this.anchors.delete(id);
@@ -195,6 +206,13 @@ export class AnchorTracker {
     return true;
   }
 
+  /** A live sample and an observation from the same uninterrupted, bounded history. */
+  canPlace(now: number, capturedAt: number): boolean {
+    const latest = this.samples.at(-1);
+    return !!latest && now >= latest.t && now - latest.t <= FRAME_GAP_MS &&
+      capturedAt >= this.continuousSince && now >= capturedAt && now - capturedAt <= this.opts.historyMs;
+  }
+
   get(id: string): AnchorState | null {
     const part = this.parts.get(id);
     if (part) {
@@ -255,6 +273,7 @@ export class AnchorTracker {
   }
 
   private closest(t: number): number {
+    if (t < this.continuousSince) return -1;
     let best = -1;
     let gap = this.opts.matchMs;
     this.samples.forEach((s, i) => {

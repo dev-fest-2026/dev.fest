@@ -45,3 +45,9 @@
 
 - The fresh rehearsal task is prepared at Step 1 with the camera off. No observation or verification requests were spent during setup. Keep all user-operated camera and pose checks deferred until the user returns after the exam.
 - Added a deterministic heartbeat and advice regression that establishes a mistake, skips full darkness without sending a request, then handles a mocked uncertain response on partial cover without confirming a correction. It also checks that paused Watching sends no automatic looks. All 110 web unit tests passed. Live camera and model recognition remain physical validation items.
+
+## Simulated tracking and overlay expiry
+
+- At baseline `b7bd2cf`, two synthetic regressions showed that anchored and static graphics, including the readiness badge, could survive a frame stall and that an old static marker could survive while fresh frames kept arriving. The optical-flow tests for movement, part changes and occlusion passed.
+- Live overlays now require frames from the active source, at most 500 ms since the last sample, and an observation from the current uninterrupted frame history. The default 10 s tracker history also bounds observation age. A gap clears anchors and prevents the previous observation from reappearing. Visibility guidance can remain on screen. The sampler prioritizes presented-frame callbacks and ignores repeated media times in its fallback.
+- All 112 web unit tests and the web TypeScript check passed. The regression covers software timing and simulated pixels. Webcam and pose tests, target hardware timing, and tracking performance on real footage remain deferred until after the exam. No camera or provider requests were used.

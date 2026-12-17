@@ -10,11 +10,12 @@ import { AnchorTracker, TRACK_H, TRACK_W } from './anchors';
 
 export const ANCHOR_SAMPLE_MS = 100;
 
-export function useAnchors(videoRef: RefObject<HTMLVideoElement | null>, active: boolean): AnchorTracker | null {
-  const [tracker, setTracker] = useState<AnchorTracker | null>(null);
+export function useAnchors(videoRef: RefObject<HTMLVideoElement | null>, source: MediaStream | string | null): AnchorTracker | null {
+  const [tracking, setTracking] = useState<{ source: MediaStream | string; tracker: AnchorTracker } | null>(null);
 
   useEffect(() => {
-    if (!active) return;
+    const video = videoRef.current;
+    if (!source || !video) return;
     const tr = new AnchorTracker();
     const canvas = document.createElement('canvas');
     canvas.width = TRACK_W;
@@ -22,20 +23,41 @@ export function useAnchors(videoRef: RefObject<HTMLVideoElement | null>, active:
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     const gray = new Uint8ClampedArray(TRACK_W * TRACK_H);
-    const timer = setInterval(() => {
-      const video = videoRef.current;
-      if (!video?.videoWidth || video.readyState < 2) return;
+    const sample = (at: number) => {
+      if (!video.videoWidth || video.readyState < 2) return;
       ctx.drawImage(video, 0, 0, TRACK_W, TRACK_H);
       const rgba = ctx.getImageData(0, 0, TRACK_W, TRACK_H).data;
       for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (rgba[j]! * 77 + rgba[j + 1]! * 150 + rgba[j + 2]! * 29) >> 8;
-      tr.push(gray, performance.now());
-    }, ANCHOR_SAMPLE_MS);
-    setTracker(tr);
-    return () => {
-      clearInterval(timer);
-      setTracker(null);
+      tr.push(gray, at);
     };
-  }, [videoRef, active]);
+    let cancel: () => void;
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      let frame = 0;
+      let lastAt = -Infinity;
+      const next: VideoFrameRequestCallback = (now) => {
+        if (now - lastAt >= ANCHOR_SAMPLE_MS) {
+          lastAt = now;
+          sample(now);
+        }
+        frame = video.requestVideoFrameCallback(next);
+      };
+      frame = video.requestVideoFrameCallback(next);
+      cancel = () => video.cancelVideoFrameCallback(frame);
+    } else {
+      let mediaTime = -1;
+      const timer = setInterval(() => {
+        if (video.currentTime === mediaTime || !video.videoWidth || video.readyState < 2) return;
+        mediaTime = video.currentTime;
+        sample(performance.now());
+      }, ANCHOR_SAMPLE_MS);
+      cancel = () => clearInterval(timer);
+    }
+    setTracking({ source, tracker: tr });
+    return () => {
+      cancel();
+      setTracking(null);
+    };
+  }, [videoRef, source]);
 
-  return tracker;
+  return tracking?.source === source ? tracking.tracker : null;
 }

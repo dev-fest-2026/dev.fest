@@ -128,8 +128,8 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   /** performance.now() when the frame being analysed was captured, and of the last answer's frame (anchors.ts). */
   const captureAt = useRef(0);
   const observedAt = useRef(0);
-  const tracker = useAnchors(videoRef, open && camera.ready);
-  const [anchored, setAnchored] = useState<{ result: ObservationResult; labels: Set<string>; confirmed: boolean } | null>(null);
+  const tracker = useAnchors(videoRef, open ? camera.stream : null);
+  const [anchored, setAnchored] = useState<{ result: ObservationResult; labels: Set<string>; confirmed: boolean; capturedAt: number } | null>(null);
   /** The last answer and whether its guide agreed with the one before (two looks on the same part). */
   const guideHistory = useRef<{ result: ObservationResult; confirmed: boolean } | null>(null);
   // Each answer re-places the anchors on the parts it boxed, in the frame it analysed; a box with
@@ -142,22 +142,23 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       confirmed = agrees(before, observation.guide);
       guideHistory.current = { result: observation, confirmed };
     }
+    const capturedAt = observedAt.current;
     const labels = new Set<string>();
     if (tracker) {
       tracker.clear();
-      for (const h of observation.highlights) if (tracker.seed(h.label, h.box2d as GridBox, observedAt.current)) labels.add(h.label);
+      for (const h of observation.highlights) if (tracker.seed(h.label, h.box2d as GridBox, capturedAt)) labels.add(h.label);
       // A part follows the object it sits in (a finger with the hand): small plain parts give the
       // tracker too little to hold on to themselves (§20).
       const objects = observation.highlights.filter((h) => labels.has(h.label)).map((h) => ({ label: h.label, box2d: h.box2d as GridBox }));
       const seedPart = (id: string, box: GridBox) => {
         const parent = parentFor(box, objects);
-        return parent ? tracker.seedWithin(id, parent, box, observedAt.current) : tracker.seed(id, box, observedAt.current);
+        return parent ? tracker.seedWithin(id, parent, box, capturedAt) : tracker.seed(id, box, capturedAt);
       };
       if (observation.guide && seedPart(TARGET_ANCHOR, observation.guide.box2d)) labels.add(TARGET_ANCHOR);
       const wrong = observation.mistake?.where;
       if (wrong && seedPart(MISTAKE_ANCHOR, wrong.box2d)) labels.add(MISTAKE_ANCHOR);
     }
-    setAnchored({ result: observation, labels, confirmed });
+    setAnchored({ result: observation, labels, confirmed, capturedAt });
   }, [tracker, observation]);
 
   // The heartbeat runs while the camera is open; it is stopped (late answers dropped) when it closes.
@@ -357,7 +358,7 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
           <Box sx={{ position: 'relative', width: '100%', maxWidth: 640, mx: 'auto' }}>
             {/* Only the picture is mirrored (front camera); boxes are placed for it and labels stay readable. */}
             <Box component="video" ref={videoRef} muted playsInline autoPlay aria-label="Camera view" sx={{ display: 'block', width: '100%', borderRadius: 1, bgcolor: 'common.black', transform: mirrored ? 'scaleX(-1)' : undefined }} />
-            <GuidanceLayer scene={scene} mirrored={mirrored} tracker={tracker} />
+            <GuidanceLayer scene={scene} mirrored={mirrored} tracker={tracker} capturedAt={placed?.capturedAt ?? -Infinity} />
             {!camera.ready && (
               <CircularProgress aria-label="Opening camera" sx={{ position: 'absolute', top: '45%', left: '45%' }} />
             )}

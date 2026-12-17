@@ -94,7 +94,10 @@ export function trackedAlpha(confidence: number): number {
   return Math.min(1, Math.max(0.25, (confidence - 0.3) / 0.3));
 }
 
-export function resolveScene(scene: Scene, tracker: AnchorTracker | null): Scene {
+export function resolveScene(scene: Scene, tracker: AnchorTracker | null, now: number, capturedAt?: number): Scene {
+  if (capturedAt !== undefined && !tracker?.canPlace(now, capturedAt)) {
+    return scene.filter((p) => p.kind === 'badge' && p.tone === 'caution');
+  }
   return scene.flatMap((p) => {
     if (p.kind === 'badge' || !p.anchor) return [p];
     const state = tracker?.get(p.anchor);
