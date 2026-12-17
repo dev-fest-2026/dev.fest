@@ -22,7 +22,7 @@ export interface Judgement {
 export function judge(
   criteria: VerificationCriterion[],
   output: VerificationModelOutput,
-  minConfidence = DEFAULT_MIN_CONFIDENCE,
+  { minConfidence = DEFAULT_MIN_CONFIDENCE, fallback = false } = {},
 ): Judgement {
   const answers = new Map<string, CheckVerdict>();
   for (const check of output.checks) {
@@ -73,6 +73,13 @@ export function judge(
       outcome: 'INSUFFICIENT_EVIDENCE',
       checks,
       message: `Take a clearer photo that shows: ${list(unclear)}.`,
+    };
+  }
+  if (fallback) {
+    return {
+      outcome: 'INSUFFICIENT_EVIDENCE',
+      checks,
+      message: 'The primary AI check is unavailable. Try again to verify this step.',
     };
   }
   return { outcome: 'APPROVED', checks, message: 'Step approved.' };

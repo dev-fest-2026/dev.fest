@@ -117,7 +117,7 @@ for (const c of fixture.single.filter((c) => wanted(c.id))) {
   if (doVerify) {
     const a = await answer(`verify:${VERIFY_PROMPT_VERSION}:${c.id}`, () => checkPhoto(gemini, step, photo, references(c.step)));
     note(a, 'verify');
-    const got = a.error ? 'ERROR' : judge(step.criteria, a.data).outcome;
+    const got = a.error ? 'ERROR' : judge(step.criteria, a.data, { fallback: a.fallback }).outcome;
     verifyRows.push({
       case: c.id,
       want: c.verify.join('|'),

@@ -20,6 +20,7 @@ import type { ObservationPhase, ObservationResult, TaskStep } from '@guidelens/s
 import { attemptKeys, useAiUsage, useObserveStep } from '@/lib/attempts';
 import { measureQuality } from '../camera/quality';
 import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
+import { nextAdvice, type Advice } from './advice';
 import { THUMB_H, THUMB_W, type Thumb } from './change';
 import { Heartbeat, type PauseReason } from './heartbeat';
 import { GuidanceLayer } from './guidance/GuidanceLayer';
@@ -75,7 +76,6 @@ const PHASE: Record<ObservationPhase, { label: string; color: 'default' | 'info'
   READY_TO_VERIFY: { label: 'Looks done', color: 'success' },
 };
 
-type Advice = { severity: 'info' | 'warning' | 'error' | 'success'; title: string; text: string };
 type TaggedAdvice = Advice & { stepId: string };
 
 /** What the voice says for advice already on screen: corrections as they are, the rest with their title. */
@@ -452,17 +452,4 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       </Stack>
     </Paper>
   );
-}
-
-/** What to tell the person after an observation; a correction stays until the state changes. */
-function nextAdvice(before: Advice | null, result: ObservationResult): Advice | null {
-  const wasMistake = before?.severity === 'error';
-  if (result.phase === 'MISTAKE')
-    return result.message ? { severity: 'error', title: 'Fix this', text: result.message } : before;
-  if (wasMistake) return { severity: 'success', title: 'Corrected', text: 'That’s fixed. Carry on with this step.' };
-  if (result.phase === 'READY_TO_VERIFY')
-    return { severity: 'success', title: 'Looks done', text: 'Hold still and tap “Check my step”.' };
-  if (result.phase === 'UNCERTAIN' && result.message)
-    return { severity: 'warning', title: 'Can’t see it clearly', text: result.message };
-  return null;
 }

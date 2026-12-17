@@ -1,13 +1,15 @@
 import type { INestApplication } from '@nestjs/common';
-import type {
-  Attempt,
-  MediaAsset,
-  ObservationResult,
-  PerceptionModelOutput,
-  StepContext,
-  TaskDetail,
-  VerificationModelOutput,
-  VerificationResult,
+import {
+  partsReportSchema,
+  type Attempt,
+  type JudgeModelOutput,
+  type MediaAsset,
+  type ObservationResult,
+  type PartsReport,
+  type StepContext,
+  type TaskDetail,
+  type VerificationModelOutput,
+  type VerificationResult,
 } from '@guidelens/shared';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
@@ -43,19 +45,24 @@ const answer = (
 
 /** Stands in for Gemini: answers with `next`, or throws it. */
 class GeminiStub {
-  next: VerificationModelOutput | PerceptionModelOutput | Error = answer('PASS');
+  next: VerificationModelOutput | { report: PartsReport; judgement: JudgeModelOutput } | Error =
+    answer('PASS');
   requests: Array<StructuredRequest<unknown>> = [];
   /** Holds the answer this long (to test overlapping calls). */
   delayMs = 0;
+  fallback = false;
   async generateStructured(req: StructuredRequest<unknown>) {
     this.requests.push(req);
     if (this.delayMs) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     if (this.next instanceof Error) throw this.next;
+    const response = 'report' in this.next
+      ? (req.schema === partsReportSchema ? this.next.report : this.next.judgement)
+      : this.next;
     return {
-      data: req.schema.parse(this.next),
+      data: req.schema.parse(response),
       model: 'stub-model',
       latencyMs: 1,
-      fallback: false,
+      fallback: this.fallback,
     };
   }
 }
@@ -238,6 +245,41 @@ describe('Step verification and progression (e2e)', () => {
     await verify(base, { stepId: s2!.id }, 409);
   });
 
+  it('leaves a fallback-only pass pending and advances after a primary-model retry', async () => {
+    const { attempt, base } = await start();
+    const [first, second] = attempt.steps;
+    const requestBody = { stepId: first!.id, confirmedManualChecks: ['m1'] };
+    await sendPhoto(base, first!.id);
+    gemini.next = answer('PASS');
+    gemini.fallback = true;
+    let fallbackResult: VerificationResult;
+    try {
+      fallbackResult = (await verify(base, requestBody)).body as VerificationResult;
+    } finally {
+      gemini.fallback = false;
+    }
+
+    const saved = (
+      await http().get(base).set('Cookie', internCookie).expect(200)
+    ).body as Attempt;
+    expect({
+      outcome: fallbackResult.outcome,
+      currentStepId: saved.currentStepId,
+      submissionStatus: saved.submissions[0]?.status,
+    }).toEqual({
+      outcome: 'INSUFFICIENT_EVIDENCE',
+      currentStepId: first!.id,
+      submissionStatus: 'pending',
+    });
+    expect(fallbackResult.message).toMatch(/try again/i);
+
+    const primary = (await verify(base, requestBody)).body as VerificationResult;
+    expect(primary).toMatchObject({
+      outcome: 'APPROVED',
+      attempt: { currentStepId: second!.id },
+    });
+  });
+
   it('only the intern who owns the attempt can verify', async () => {
     const { attempt, base } = await start();
     await sendPhoto(base, attempt.steps[0]!.id);
@@ -252,24 +294,23 @@ describe('Step verification and progression (e2e)', () => {
   describe('observe (advisory)', () => {
     // A tiny valid JPEG header is enough: the stub never decodes it.
     const frame = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200)]).toString('base64');
-    const seen = (status: 'SATISFIED' | 'NOT_YET'): PerceptionModelOutput => ({
-      visibility: 'GOOD',
-      objects: [],
-      criteria: [{ criterionId: 'c1', status, evidence: 'visible' }],
-      activity: 'IDLE',
-      stepStarted: true,
-      observedState: `result is ${status}`,
-      change: null,
-      mistake: null,
-      viewRequest: null,
-    });
     const observe = (base: string, body: object, status = 200) =>
       http().post(`${base}/observe`).set('Cookie', internCookie).send(body).expect(status);
 
     it('confirms readiness over two frames with the echoed memory, and never advances', async () => {
       const { attempt, base } = await start();
       const [s1, s2] = attempt.steps;
-      gemini.next = seen('SATISFIED');
+      gemini.next = {
+        report: { visibility: 'GOOD', activity: 'IDLE', objects: [], parts: [], change: null },
+        judgement: {
+          partChecks: [],
+          criteria: [{ criterionId: 'c1', status: 'SATISFIED', evidence: 'Result 1 is visible' }],
+          stepStarted: true,
+          mistake: null,
+          viewRequest: null,
+          guide: null,
+        },
+      };
       const first = (await observe(base, { stepId: s1!.id, frame })).body as ObservationResult;
       expect(first).toMatchObject({ phase: 'IN_PROGRESS', message: null, memory: { observations: 1 } });
       const second = (await observe(base, { stepId: s1!.id, frame, memory: first.memory })).body as ObservationResult;

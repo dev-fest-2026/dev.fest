@@ -46,6 +46,18 @@ describe('judge (verification rule engine)', () => {
     expect(r.outcome).toBe('APPROVED');
   });
 
+  it('requires a primary model to approve while still reporting a fallback failure', () => {
+    expect(
+      judge(criteria, output([check('c1', 'PASS'), check('c2', 'PASS')]), { fallback: true }),
+    ).toMatchObject({
+      outcome: 'INSUFFICIENT_EVIDENCE',
+      message: expect.stringContaining('Try again'),
+    });
+    expect(
+      judge(criteria, output([check('c1', 'PASS'), check('c2', 'FAIL')]), { fallback: true }),
+    ).toMatchObject({ outcome: 'REJECTED' });
+  });
+
   it('rejects on a mandatory FAIL, using the corrective instruction', () => {
     const r = judge(
       criteria,

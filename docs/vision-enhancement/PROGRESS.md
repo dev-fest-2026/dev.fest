@@ -11,3 +11,9 @@
 
 - Reconciled the supplied retrospective and technical audit against the repository. See the [run of show, judge brief and release gates](demo/README.md). These take priority for the rehearsal window. Keep perception candidates and release changes subject to the evaluation protocol.
 - Public health responded OK. Runtime revision, model, quotas, live-camera rehearsal and labeled verification error rates remain open. Existing local checks passed 73/73 across five selected files. No production changes or new model calls.
+
+## Round-two P0 regression fixes
+
+- Reproduced both defects before changing the decision rules. The frontend returned “That’s fixed” for synthetic blocked or unconfirmed looks. The local API persisted a stub fallback pass as approved and advanced.
+- Fixed the shared screen and speech advice and blocked fallback-only approvals. A passing retry from the configured primary model still advances. The evaluation script applies the same fallback gate. Reused the existing two-stage Gemini test fixture repair from the original checkout.
+- Local results were 120 API unit, 109 web unit and 36 API end-to-end tests passed. Type checks and both application builds passed. A cached offline evaluation exercised both model roles with zero Gemini calls. Independent review checked the reproduction, persisted state and retry behavior. See [demo readiness](demo/readiness.md) and `.turbo/audit/p0/`. Physical-camera rehearsal and live-provider evaluation remain pending.

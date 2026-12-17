@@ -261,7 +261,7 @@ function Steps({ attempt, setup }: { attempt: Attempt; setup: string | null }) {
 const RESULT_ALERT: Record<VerificationResult['outcome'], { severity: 'success' | 'warning' | 'info'; title: string }> = {
   APPROVED: { severity: 'success', title: 'Step approved' },
   REJECTED: { severity: 'warning', title: 'Not right yet' },
-  INSUFFICIENT_EVIDENCE: { severity: 'info', title: 'Can’t see it clearly' },
+  INSUFFICIENT_EVIDENCE: { severity: 'info', title: 'Check incomplete' },
   NEEDS_CONFIRMATION: { severity: 'info', title: 'Confirm the checks' },
 };
 

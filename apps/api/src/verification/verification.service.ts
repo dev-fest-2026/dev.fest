@@ -144,7 +144,7 @@ export class VerificationService {
       this.config.get<string>('VERIFY_MIN_CONFIDENCE') ??
         DEFAULT_MIN_CONFIDENCE,
     );
-    const verdict = judge(step.criteria, answer.data, minConfidence);
+    const verdict = judge(step.criteria, answer.data, { minConfidence, fallback: answer.fallback });
     this.logger.log(
       `[verify] step "${step.title}": ${verdict.outcome} (${answer.model}${answer.fallback ? ' FALLBACK' : ''}, ${answer.latencyMs} ms)` +
         ` | ${verdict.checks.map((c) => `${c.criterionId}:${c.result} ${c.confidence} "${c.evidence}"`).join(' | ')}` +
