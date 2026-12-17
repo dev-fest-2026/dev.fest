@@ -8,3 +8,5 @@
 - Keep functional gates fixed. Derive quantitative margins from the labeled baseline. Current synthetic replay verifies harness execution only. No model selection, candidate integration or final evaluation is authorized by that result.
 
 - Compare existing 640 px, larger full-frame and native-pixel ROI inputs in separate paired trials before adding a detector. If recognition still fails, compare YOLOE text and visual prompts while keeping tracking fixed. Delay WebXR until a repeatable drift case survives matched 2D tracking tests. See [research evidence](research/vision-bottlenecks.md) and [experiment order](evaluation/vision-comparisons.md).
+
+- Require replay causality, explicit evidence windows, and matching cached-input fingerprints before treating E0 as a baseline. Require valid primary result structure and checked-proof identity in the integration gate. Evaluate dynamic manual prompts on the target artifact before investing in browser integration. See the [second research pass](research/second-pass-audit.md).

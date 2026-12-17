@@ -25,3 +25,8 @@
 - Reviewed the six supplied discussions and split independent read-only work among detection, tracking/spatial mapping, and procedural evaluation agents. Reconciled source claims with the repository and rehearsal logs in [vision bottlenecks and research](research/vision-bottlenecks.md).
 - The new [capture and paired-experiment protocol](evaluation/vision-comparisons.md) separates capture, localization, tracking, evidence interpretation and approval. The first comparison holds model and frames fixed and varies image resolution, followed by a separate ROI comparison. Open-vocabulary detection and motion compensation are gated by the resulting failure diagnosis.
 - The focused webcam-free rerun passed 49 API and 33 web tests. Logs are under `.turbo/audit/research-sweep/`. No lab clips were found in this worktree. No new model, checkpoint, paid call, or AR device was used. Published results and prior rehearsal evidence are included with their original conditions.
+
+## Second research pass
+
+- Reproduced late-look coverage inflation and future-frame selection in controlled replay fixtures. Also reproduced a false readiness cue after a part-identity swap and primary verifier approvals involving blank, conflicting or invalid-threshold synthetic input. No Gemini calls or webcam frames were used.
+- Reconciled the findings with the [paired protocol](evaluation/vision-comparisons.md) and recorded their scope, the proof-race test still needed, deployment constraints and the next research controls in the [second-pass audit](research/second-pass-audit.md). Labeled lab recordings and target-phone checks remain pending.

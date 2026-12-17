@@ -17,6 +17,10 @@ Prefer original 1080p at 30 fps or better if readily available. Keep original pr
 
 Annotate each relevant event with onset, physical completion, and first visibly verifiable timestamp. Annotate full-frame box or point, instance ID, visibility, reference ID and eligibility. Separate unknown from truly missing. If possible use a calibration mark outside the detection crop to score stationary world alignment. Keep all simultaneous angles, trims, crops and keyframes of one performance in the same split. Use the [manifest template](dataset-manifest.example.json) and keep source media, labels and final holdout under evaluator-controlled access.
 
+## Preflight before scoring E0
+
+Run the synthetic timing fixtures and keep the failed traces visible until the harness is corrected. Require zero future-frame reads, nonempty chronological inputs, valid event and visibility windows, and distinct counts of in-window, late and missed looks. Bind saved answers to the evaluated model, exact media, references and context. Report missing evidence and provider errors against all planned cases as well as answer-conditioned results. The [second research pass](../research/second-pass-audit.md) documents the fixtures, the verifier checks and experiments for resolving specific bottlenecks.
+
 ## Order of experiments
 
 | ID | Paired comparison | Evidence for next decision |

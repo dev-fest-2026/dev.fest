@@ -12,6 +12,6 @@ Hours are relative to the team's start of the development window. Parallel sessi
 | 18–21 h | Freeze the candidate, run sealed evaluation and integration checks including disabled-flag parity and rollback |
 | 21–24 h | Regression and demo rehearsal, backup recording of a verified run, limitations and handoff |
 
-**First priority now** is recorded-video baseline preparation and verification-gate coverage. Synthetic cases can exercise timing and failure handling while recordings are unavailable. Hold accuracy comparisons and implementation until there is a measurable baseline for the proposed change.
+**First priority now** is recorded-video baseline preparation and verification-gate coverage. Synthetic cases can exercise timing and failure handling while recordings are unavailable. Validate the replay preflight and add deterministic verification-contract coverage before scoring E0 or interpreting candidate gains. The [second research pass](research/second-pass-audit.md#lab-order) records the fixtures and the gates. Hold candidate implementation until there is a measurable baseline for the proposed change.
 
 CV-04 camera motion, CV-05 occlusion, CV-07 spatial cues, CV-08 additional evidence requests and CV-10 latency are additional work packages. Prioritize them only when they explain a measured failure. Full SAM 2, ARCore, custom training, 3D mapping, scene graphs and broad model comparisons are optional. Defer them if hardware, licensing, setup or the deadline blocks a small comparison.
