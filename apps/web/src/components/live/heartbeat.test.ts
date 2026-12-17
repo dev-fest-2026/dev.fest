@@ -1,5 +1,6 @@
 import type { ObservationResult } from '@guidelens/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextAdvice } from './advice';
 import { THUMB_H, THUMB_W } from './change';
 import { backoffMs, Heartbeat, SAMPLE_MS, type HeartbeatDeps, type ObserveRequest } from './heartbeat';
 import type { LookSettings } from './schedule';
@@ -347,6 +348,35 @@ describe('heartbeat controller', () => {
     t.show(STILL);
     await wait(2 * SAMPLE_MS);
     expect(t.deps.onScene).toHaveBeenLastCalledWith(true);
+  });
+
+  it('keeps full and partial cover from confirming a correction during manual watching', async () => {
+    const t = setup();
+    t.hb.pause('off');
+    let advice: ReturnType<typeof nextAdvice> = null;
+    t.deps.onResult = (look) => { advice = nextAdvice(advice, look); };
+
+    t.hb.lookNow();
+    await wait(0);
+    await t.answer({ ...result('s1', 'MISTAKE'), message: 'Move the washer back.' });
+    expect(advice).toMatchObject({ title: 'Fix this' });
+
+    t.deps.capture = async () => ({ skipped: 'dark' });
+    t.hb.lookNow();
+    await wait(0);
+    expect(t.deps.onSkipped).toHaveBeenCalledWith('dark', false);
+    expect(t.requests).toHaveLength(1);
+    expect(advice).toMatchObject({ title: 'Fix this' });
+
+    t.deps.capture = async () => ({ frame: 'partial-cover' });
+    t.hb.lookNow();
+    await wait(0);
+    await t.answer({ ...result('s1', 'UNCERTAIN'), message: 'Show the work area.' });
+    expect(t.requests).toHaveLength(2);
+    expect(advice).toMatchObject({ title: 'Can’t see it clearly' });
+    await wait(20_000);
+    expect(t.requests).toHaveLength(2);
+    t.hb.stop();
   });
 
   it('a frame not worth sending costs no request', async () => {

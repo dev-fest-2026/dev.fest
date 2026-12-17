@@ -40,3 +40,8 @@
 
 - EVAL-01 now binds offline answers to exact inputs and rejects missing or mismatched responses without a provider call. Independent validation passed alongside local unit, replay and test-database regressions. See the [autonomous checkpoint](AUTONOMOUS-PHASE.md#checkpoint-and-handoff).
 - The [physical backlog](evaluation/physical-validation.md) prioritizes the two observation cover paths and the recorded E0 capture. No matching source recordings or new real-camera evidence were available in this phase.
+
+## Unattended cover regression
+
+- The fresh rehearsal task is prepared at Step 1 with the camera off. No observation or verification requests were spent during setup. Keep all user-operated camera and pose checks deferred until the user returns after the exam.
+- Added a deterministic heartbeat and advice regression that establishes a mistake, skips full darkness without sending a request, then handles a mocked uncertain response on partial cover without confirming a correction. It also checks that paused Watching sends no automatic looks. All 110 web unit tests passed. Live camera and model recognition remain physical validation items.
