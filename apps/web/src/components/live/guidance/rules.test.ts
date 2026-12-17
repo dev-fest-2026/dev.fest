@@ -30,7 +30,18 @@ describe('guidance rules', () => {
     expect(kinds(shown)).toEqual(['region', 'arrow']);
     expect(shown[0]).toMatchObject({ label: 'Left panel: move', anchor: TARGET_ANCHOR });
     expect(shown[1]).toMatchObject({ from: [400, 200], to: [400, 600] });
-    expect(guidanceScene(obs(), false)).toEqual([{ kind: 'region', box: [100, 100, 700, 400], tone: 'guide', label: 'panel', anchor: 'panel' }]);
+    expect(guidanceScene(obs(), false)).toEqual([{ kind: 'region', box: [100, 100, 700, 400], tone: 'guide', label: 'panel', anchor: 'object:0' }]);
+  });
+
+  it('keeps identical display labels tied to different boxes', () => {
+    const highlights: ObservationResult['highlights'] = [
+      { label: 'washer', box2d: [100, 100, 200, 200] },
+      { label: 'washer', box2d: [100, 500, 200, 600] },
+    ];
+    expect(guidanceScene(obs({ highlights }), false)).toMatchObject([
+      { label: 'washer', anchor: 'object:0', box: highlights[0]!.box2d },
+      { label: 'washer', anchor: 'object:1', box: highlights[1]!.box2d },
+    ]);
   });
 
   it('draws each motion generically: raise without a goal, rotation, press', () => {
@@ -70,7 +81,7 @@ describe('visual correction', () => {
 
   it('without a location, the objects as before; once corrected, the red graphics are gone', () => {
     expect(guidanceScene(obs({ phase: 'MISTAKE', mistake: { ...mistake, where: null }, guide: null }), false)).toEqual([
-      { kind: 'region', box: [100, 100, 700, 400], tone: 'guide', label: 'panel', anchor: 'panel' },
+      { kind: 'region', box: [100, 100, 700, 400], tone: 'guide', label: 'panel', anchor: 'object:0' },
     ]);
     const after = guidanceScene(obs({ phase: 'IN_PROGRESS', mistake: null }), true);
     expect(after.some((p) => p.tone === 'wrong')).toBe(false);

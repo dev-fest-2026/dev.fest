@@ -13,7 +13,7 @@
  */
 import type { GuideMotion, ObservationResult, SpatialPart } from '@guidelens/shared';
 import type { GridBox, GridPoint, Primitive, Scene } from './scene';
-import { highlightsScene } from './scene';
+
 
 export type Guide = SpatialPart;
 
@@ -70,9 +70,18 @@ export function guideShown(guide: ObservationResult['guide'], confirmed: boolean
   return !!guide && (confirmed || (guide.certainty === 'CLEAR' && targetTracked));
 }
 
+/** Labels are display text. Each box needs its own ID within the observation. */
+export function objectAnchors(highlights: ObservationResult['highlights']) {
+  return highlights.flatMap(({ label, box2d }, index) =>
+    box2d.length === 4 ? [{ id: `object:${index}`, label, box2d: box2d as GridBox }] : [],
+  );
+}
+
 /** What to draw for one observation; `showGuide` = guideShown(...) for its guide. */
 export function guidanceScene(obs: ObservationResult, showGuide: boolean): Scene {
-  const objects = (tone: Primitive['tone']) => highlightsScene(obs.highlights, tone).map((p) => (p.kind === 'badge' ? p : { ...p, anchor: p.label }));
+  const objects = (tone: Primitive['tone']): Scene => objectAnchors(obs.highlights).map(({ id, label, box2d }) =>
+    ({ kind: 'region', box: box2d, tone, label, anchor: id }),
+  );
   switch (obs.phase) {
     case 'READY_TO_VERIFY':
       return [...objects('success'), { kind: 'badge', text: 'Looks done: press "Check my step"', tone: 'success' }];

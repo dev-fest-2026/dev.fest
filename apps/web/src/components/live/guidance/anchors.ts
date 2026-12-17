@@ -68,6 +68,7 @@ interface Anchor {
   pts: Pt[];
   seeded: number;
   origin: GridBox;
+  allowAlias: boolean;
 }
 
 /** A part that moves with its parent anchor: offset and size in units of the parent's width. */
@@ -107,6 +108,7 @@ export class AnchorTracker {
   private samples: Sample[] = [];
   private last: Gray[] | null = null;
   private continuousSince = Infinity;
+  private ambiguityAt = -Infinity;
   private anchors = new Map<string, Anchor>();
   private parts = new Map<string, Part>();
   /** Increases with every sample, so a renderer knows when anchors may have moved. */
@@ -132,7 +134,7 @@ export class AnchorTracker {
     }
     const data = Uint8ClampedArray.from(gray);
     const pyr = pyramid(this.gray(data), this.opts.levels);
-    if (this.last) for (const [id, a] of this.anchors) if (!this.step(a, this.last, pyr)) this.anchors.delete(id);
+    if (this.last) this.advance(this.anchors, this.last, pyr, t);
     this.last = pyr;
     for (const [id, part] of this.parts) {
       const box = this.partBox(part);
@@ -148,28 +150,45 @@ export class AnchorTracker {
    * carry it forward to the newest sample. Returns false, and leaves no anchor, when that frame is no
    * longer kept, the box has too little texture to follow, or the part is lost on the way.
    */
-  seed(id: string, box: GridBox, capturedAt: number): boolean {
-    this.anchors.delete(id);
+  seed(id: string, box: GridBox, capturedAt: number, allowAlias = false): boolean {
+    this.seedAll([{ id, box, allowAlias }], capturedAt);
+    return this.anchors.has(id);
+  }
+
+  /** Replay co-observed objects together so a crossing during the model delay can lose identity. */
+  seedAll(boxes: readonly { id: string; box: GridBox; allowAlias?: boolean }[], capturedAt: number): void {
+    for (const { id } of boxes) this.drop(id);
     const i = this.closest(capturedAt);
-    if (i < 0) return false;
+    if (i < 0) return;
+    const first = this.gray(this.samples[i]!.data);
+    const placed = new Map<string, Anchor>();
+    for (const { id, box, allowAlias = false } of boxes) {
+      const anchor = this.makeAnchor(box, first, allowAlias);
+      if (anchor) placed.set(id, anchor);
+    }
+    this.dropAmbiguous(placed, capturedAt);
+    let prev = pyramid(first, this.opts.levels);
+    for (let j = i + 1; j < this.samples.length && placed.size; j++) {
+      const sample = this.samples[j]!;
+      const next = j === this.samples.length - 1 && this.last ? this.last : pyramid(this.gray(sample.data), this.opts.levels);
+      this.advance(placed, prev, next, sample.t);
+      prev = next;
+    }
+    for (const [id, anchor] of placed) this.anchors.set(id, anchor);
+    const latest = this.samples.at(-1);
+    if (latest) this.dropAmbiguous(this.anchors, latest.t);
+  }
+
+  private makeAnchor(box: GridBox, first: Gray, allowAlias: boolean): Anchor | null {
     const [y0, x0, y1, x1] = box.map((v) => Math.min(1000, Math.max(0, v))) as GridBox;
     const px = { x0: (x0 / 1000) * this.w, x1: (x1 / 1000) * this.w, y0: (y0 / 1000) * this.h, y1: (y1 / 1000) * this.h };
-    if (px.x1 - px.x0 < 2 || px.y1 - px.y0 < 2) return false;
-    const first = this.gray(this.samples[i]!.data);
+    if (px.x1 - px.x0 < 2 || px.y1 - px.y0 < 2) return null;
     const side = Math.min(px.x1 - px.x0, px.y1 - px.y0);
     const pts = goodFeatures(first, { max: 400, minDistance: Math.max(2, Math.min(6, side / 5)), quality: 0.02, border: 4 })
       .filter((p) => p.x >= px.x0 && p.x <= px.x1 && p.y >= px.y0 && p.y <= px.y1)
       .slice(0, this.opts.maxPoints);
-    if (pts.length < this.opts.minPoints) return false;
-    const a: Anchor = { cx: (px.x0 + px.x1) / 2, cy: (px.y0 + px.y1) / 2, w: px.x1 - px.x0, h: px.y1 - px.y0, pts, seeded: pts.length, origin: [y0, x0, y1, x1] };
-    let prev = pyramid(first, this.opts.levels);
-    for (let j = i + 1; j < this.samples.length; j++) {
-      const next = j === this.samples.length - 1 && this.last ? this.last : pyramid(this.gray(this.samples[j]!.data), this.opts.levels);
-      if (!this.step(a, prev, next)) return false;
-      prev = next;
-    }
-    this.anchors.set(id, a);
-    return true;
+    if (pts.length < this.opts.minPoints) return null;
+    return { cx: (px.x0 + px.x1) / 2, cy: (px.y0 + px.y1) / 2, w: px.x1 - px.x0, h: px.y1 - px.y0, pts, seeded: pts.length, origin: [y0, x0, y1, x1], allowAlias };
   }
 
   /**
@@ -210,7 +229,7 @@ export class AnchorTracker {
   canPlace(now: number, capturedAt: number): boolean {
     const latest = this.samples.at(-1);
     return !!latest && now >= latest.t && now - latest.t <= FRAME_GAP_MS &&
-      capturedAt >= this.continuousSince && now >= capturedAt && now - capturedAt <= this.opts.historyMs;
+      capturedAt >= this.continuousSince && capturedAt > this.ambiguityAt && now >= capturedAt && now - capturedAt <= this.opts.historyMs;
   }
 
   get(id: string): AnchorState | null {
@@ -273,7 +292,7 @@ export class AnchorTracker {
   }
 
   private closest(t: number): number {
-    if (t < this.continuousSince) return -1;
+    if (t < this.continuousSince || t <= this.ambiguityAt) return -1;
     let best = -1;
     let gap = this.opts.matchMs;
     this.samples.forEach((s, i) => {
@@ -281,6 +300,41 @@ export class AnchorTracker {
       if (d <= gap) [best, gap] = [i, d];
     });
     return best;
+  }
+
+  private advance(anchors: Map<string, Anchor>, prev: Gray[], next: Gray[], t: number): void {
+    const lost = new Set<string>();
+    for (const [id, anchor] of anchors) if (!this.step(anchor, prev, next)) lost.add(id);
+    this.dropAmbiguous(anchors, t);
+    for (const id of lost) anchors.delete(id);
+  }
+
+  /** Similar-sized, independently located anchors cannot keep identity through substantial overlap. */
+  private dropAmbiguous(anchors: Map<string, Anchor>, t: number): void {
+    const entries = [...anchors];
+    const ambiguous = new Set<string>();
+    const area = ([y0, x0, y1, x1]: GridBox) => (y1 - y0) * (x1 - x0);
+    const intersection = (a: GridBox, b: GridBox) =>
+      Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) *
+      Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+    const box = ({ cx, cy, w, h }: Anchor): GridBox => [cy - h / 2, cx - w / 2, cy + h / 2, cx + w / 2];
+    for (const [i, [id, a]] of entries.entries()) {
+      for (let j = i + 1; j < entries.length; j++) {
+        const [otherId, b] = entries[j]!;
+        const sizeA = a.w * a.h;
+        const sizeB = b.w * b.h;
+        const smaller = Math.min(sizeA, sizeB);
+        if (smaller < 0.5 * Math.max(sizeA, sizeB)) continue;
+        // A guide and an object can name the same seeded patch.
+        if ((a.allowAlias || b.allowAlias) &&
+          intersection(a.origin, b.origin) >= 0.8 * Math.min(area(a.origin), area(b.origin))) continue;
+        if (intersection(box(a), box(b)) < 0.25 * smaller) continue;
+        ambiguous.add(id);
+        ambiguous.add(otherId);
+      }
+    }
+    if (ambiguous.size) this.ambiguityAt = Math.max(this.ambiguityAt, t);
+    for (const id of ambiguous) anchors.delete(id);
   }
 
   /** Move an anchor from one sample to the next; false when it is lost. */

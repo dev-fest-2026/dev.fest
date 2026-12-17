@@ -54,7 +54,73 @@ function cameraFrame(dx: number, dy: number, occluded = false): Uint8ClampedArra
 const boxAt = (px: number, py: number) => [(py / H) * 1000, (px / W) * 1000, ((py + SIZE) / H) * 1000, ((px + SIZE) / W) * 1000] as [number, number, number, number];
 const centre = (b: number[]) => ({ x: ((b[1]! + b[3]!) / 2 / 1000) * W, y: ((b[0]! + b[2]!) / 2 / 1000) * H });
 
+const pair = (targetX: number | null, otherX: number, y = 40) => {
+  const pixels = targetX === null ? new Uint8ClampedArray(W * H).fill(128) : frame(targetX, y);
+  const front = frame(otherX, y);
+  for (let row = y; row < y + SIZE; row++) {
+    const start = row * W + otherX;
+    pixels.set(front.subarray(start, start + SIZE), start);
+  }
+  return pixels;
+};
+
 describe('AnchorTracker', () => {
+  it('hides both identities when lookalikes meet and waits for fresh separated evidence', () => {
+    const tr = new AnchorTracker();
+    const y = 40;
+    const overlay = (x: number): Scene => [
+      { kind: 'region', box: boxAt(x, y), tone: 'guide', anchor: 'target' },
+    ];
+    tr.push(pair(24, 76), 100);
+    expect(tr.seed('target', boxAt(24, y), 100)).toBe(true);
+    expect(tr.seed('lookalike', boxAt(76, y), 100)).toBe(true);
+    expect(resolveScene(overlay(24), tr, 100, 100)).toHaveLength(1);
+    for (let i = 1; i <= 12; i++) {
+      const at = 100 + i * 100;
+      tr.push(pair(24 + i * 2, 76 - i * 2), at);
+      if (i === 2) expect(resolveScene(overlay(24), tr, at, 100)).toHaveLength(1);
+      if (i >= 8) expect(resolveScene(overlay(24), tr, at, 100)).toEqual([]);
+    }
+    // The front object continues left while the target is fully occluded.
+    tr.push(pair(null, 50), 1400);
+    expect(resolveScene(overlay(24), tr, 1400, 100)).toEqual([]);
+    expect(tr.get('lookalike')).toBeNull();
+    for (let i = 1; i <= 11; i++) {
+      tr.push(pair(null, 50 - i * 2), 1400 + i * 100);
+    }
+    tr.push(pair(79, 28), 2600);
+    expect(resolveScene(overlay(24), tr, 2600, 100)).toEqual([]);
+    expect(tr.seed('target', boxAt(24, y), 100)).toBe(false);
+    expect(tr.seed('target', boxAt(79, y), 2600)).toBe(true);
+    const [shown] = resolveScene(overlay(79), tr, 2600, 2600);
+    expect(shown).toMatchObject({ kind: 'region', box: boxAt(79, y) });
+  });
+
+  it('rejects a delayed observation when the objects cross during replay', () => {
+    const tr = new AnchorTracker();
+    tr.push(pair(24, 76), 100);
+    for (let i = 1; i <= 12; i++) tr.push(pair(24 + i * 2, 76 - i * 2), 100 + i * 100);
+    tr.push(pair(null, 50), 1400);
+    tr.seedAll([{ id: 'target', box: boxAt(24, 40) }, { id: 'lookalike', box: boxAt(76, 40) }], 100);
+    expect(tr.get('target')).toBeNull();
+    expect(tr.get('lookalike')).toBeNull();
+    expect(tr.canPlace(1400, 100)).toBe(false);
+  });
+
+  it('distinguishes an explicit guide alias from two overlapping object identities', () => {
+    const tr = new AnchorTracker();
+    tr.push(frame(40, 40), 100);
+    const box = boxAt(40, 40);
+    tr.seedAll([{ id: 'object', box }, { id: 'guide', box, allowAlias: true }], 100);
+    expect(tr.get('object')).not.toBeNull();
+    expect(tr.get('guide')).not.toBeNull();
+    tr.clear();
+    tr.seedAll([{ id: 'first', box }, { id: 'second', box }], 101);
+    expect(tr.get('first')).toBeNull();
+    expect(tr.get('second')).toBeNull();
+    expect(tr.canPlace(101, 101)).toBe(false);
+  });
+
   it('keeps an overlay on a stationary target during a camera-only pan', () => {
     const tr = new AnchorTracker();
     const box = boxAt(75, 60);
