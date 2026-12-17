@@ -153,8 +153,20 @@ export class VerificationService {
 
     const decided =
       verdict.outcome === 'APPROVED' || verdict.outcome === 'REJECTED';
-    await this.submissions.save(
-      Object.assign(submission, {
+    const aiResult: Record<string, unknown> = {
+      outcome: verdict.outcome,
+      checks: verdict.checks,
+      correctiveInstruction: answer.data.correctiveInstruction,
+      confirmedManualChecks: input.confirmedManualChecks,
+      model: answer.model,
+      fallback: answer.fallback,
+      latencyMs: answer.latencyMs,
+      promptVersion: VERIFY_PROMPT_VERSION,
+      checkedAt: new Date().toISOString(),
+    };
+    const persisted = await this.submissions.createQueryBuilder()
+      .update()
+      .set({
         status:
           verdict.outcome === 'APPROVED'
             ? 'approved'
@@ -166,19 +178,13 @@ export class VerificationService {
             ? verdict.message
             : submission.reviewerNote,
         reviewedAt: decided ? new Date() : null,
-        aiResult: {
-          outcome: verdict.outcome,
-          checks: verdict.checks,
-          correctiveInstruction: answer.data.correctiveInstruction,
-          confirmedManualChecks: input.confirmedManualChecks,
-          model: answer.model,
-          fallback: answer.fallback,
-          latencyMs: answer.latencyMs,
-          promptVersion: VERIFY_PROMPT_VERSION,
-          checkedAt: new Date().toISOString(),
-        },
-      }),
-    );
+        aiResult: () => ':aiResult',
+      })
+      .where({ id: submission.id, status: 'pending', mediaId: photo.id })
+      .setParameter('aiResult', JSON.stringify(aiResult))
+      .execute();
+    if (persisted.affected !== 1)
+      throw new ConflictException('The proof changed during verification. Check the current photo again.');
     const updated =
       verdict.outcome === 'APPROVED'
         ? await this.attempts.advance(attemptId)

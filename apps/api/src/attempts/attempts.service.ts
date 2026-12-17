@@ -137,7 +137,12 @@ export class AttemptsService {
     if (latest?.status === 'approved')
       throw new ConflictException('This step is already approved');
     if (latest?.status === 'pending') {
-      await this.submissions.update({ id: latest.id }, { mediaId });
+      const updated = await this.submissions.update(
+        { id: latest.id, status: 'pending', mediaId: latest.mediaId },
+        { mediaId, aiResult: null },
+      );
+      if (updated.affected !== 1)
+        throw new ConflictException('The proof changed. Refresh the step and try again.');
     } else {
       await this.submissions.save(
         this.submissions.create({ attemptId, stepId, mediaId }),

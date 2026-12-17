@@ -30,14 +30,21 @@ it('replays the clip', async () => {
   const marks = env.REPLAY_MARKS ? (JSON.parse(readFileSync(env.REPLAY_MARKS, 'utf8')) as { start: number; end: number }[]) : [];
   const answerMs = Number(env.REPLAY_ANSWER_MS ?? 3000);
   const settings = { ...DEFAULT_LOOK_SETTINGS, history: env.REPLAY_HISTORY !== 'off' };
+  expect(Number.isFinite(clip.duration) && clip.duration > 0).toBe(true);
+  expect(clip.frames.length).toBeGreaterThan(0);
+  clip.frames.forEach((frame, i) => {
+    expect(Number.isFinite(frame.t) && frame.t >= 0 && frame.t <= clip.duration).toBe(true);
+    if (i > 0) expect(frame.t).toBeGreaterThan(clip.frames[i - 1]!.t);
+    expect(frame.thumb).toHaveLength(64 * 48);
+  });
   const thumbs = clip.frames.map((f) => Float32Array.from(f.thumb));
 
   vi.useFakeTimers();
   const start = Date.now();
   // The frame on screen at the current clip time: the last one captured at or before it.
   const index = () => {
-    const t = (Date.now() - start) / 1000 + 1e-6;
-    let i = 0;
+    const t = (Date.now() - start) / 1000;
+    let i = -1;
     while (i + 1 < clip.frames.length && clip.frames[i + 1]!.t <= t) i++;
     return i;
   };
@@ -45,12 +52,16 @@ it('replays the clip', async () => {
   let pendingFrame = -1;
   const deps: HeartbeatDeps = {
     now: () => Date.now(),
-    sample: () => thumbs[index()]!,
+    sample: () => thumbs[index()] ?? null,
     capture: async () => {
       pendingFrame = index();
+      if (pendingFrame < 0) return { skipped: 'dark' };
       return { frame: `#${pendingFrame}` };
     },
-    keyframe: async () => `#${index()}`,
+    keyframe: async () => {
+      const frame = index();
+      return frame < 0 ? null : `#${frame}`;
+    },
     observe: (req: ObserveRequest) => {
       looks.push({
         at: (Date.now() - start) / 1000,
@@ -98,10 +109,15 @@ it('replays the clip', async () => {
     marks.filter((m) => m.end > (i ? looks[i - 1]!.at : -1) && m.end <= looks[i]!.at).length;
   const useful = looks.filter((_, i) => endedBefore(i) > 0).length;
   const wasted = looks.filter((l, i) => endedBefore(i) === 0 && !inAction(l.at)).length;
-  const covered = marks.filter((m, k) => {
-    const next = looks.find((l) => l.at >= m.end);
-    return next && (k + 1 >= marks.length || next.at < marks[k + 1]!.start + 0.01 || next.at <= marks[k + 1]!.end);
-  }).length;
+  const covered = marks.filter((m, k) =>
+    looks.some((look) => clip.frames[look.frame]!.t >= m.end &&
+      look.at < (marks[k + 1]?.start ?? clip.duration)),
+  ).length;
+  for (const look of looks) {
+    expect(clip.frames[look.frame]!.t).toBeLessThanOrEqual(look.at);
+    for (const prior of look.previous)
+      expect(clip.frames[prior.frame]!.t).toBeLessThanOrEqual(look.at);
+  }
   const median = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1] : null);
   const summary = {
     looks: looks.length,

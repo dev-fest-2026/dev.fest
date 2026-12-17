@@ -90,24 +90,21 @@ export async function judgeParts(
   memory: StepMemory | null,
   judgeCache?: Map<string, JudgeModelOutput>,
 ): Promise<StructuredResult<PerceptionModelOutput>> {
-  const previous = memory?.stepId === step.id ? memory : null;
-  // Stage 2 only reads text: the same states on the same step get the same judgement, so a scene
-  // that has not changed costs one call per look, not two. Keyed by the states in report order, not
-  // by wording ("pinky" / "little finger" vary between looks of the same hand).
-  const key = `${step.id}|${previous ? 'after' : 'first'}|${stateKey(seen.data)}|${seen.data.change ?? ''}|${seen.data.visibility}`;
-  const cached = judgeCache?.get(key);
+  const context = judgeContextText(step, seen.data);
+  const key = JSON.stringify([step.id, memory?.stepId === step.id, seen.model, JUDGE_SYSTEM_INSTRUCTION, context]);
+  const cached = seen.fallback ? undefined : judgeCache?.get(key);
   const judged = cached
     ? { data: cached, model: seen.model, latencyMs: 0, fallback: false, tokens: { prompt: 0, output: 0 } }
     : await gemini.generateStructured({
         job: 'observe',
         systemInstruction: JUDGE_SYSTEM_INSTRUCTION,
-        parts: [{ text: judgeContextText(step, seen.data) }],
+        parts: [{ text: context }],
         schema: judgeModelSchema,
         temperature: 0,
         timeoutMs: 8_000,
         retry: false,
       });
-  if (judgeCache && !cached) {
+  if (judgeCache && !cached && !judged.fallback && !seen.fallback) {
     judgeCache.set(key, judged.data);
     if (judgeCache.size > JUDGE_CACHE_MAX) judgeCache.delete(judgeCache.keys().next().value!);
   }
@@ -145,14 +142,6 @@ export function locate(report: PartsReport, target: string) {
   if (!object?.box2d || object.box2d.length !== 4) return null;
   const [y0, x0, y1, x1] = object.box2d as [number, number, number, number];
   return { target: object.label, point: [(y0 + y1) / 2, (x0 + x1) / 2], box2d: object.box2d, certainty: 'CLEAR' as const, sure: true };
-}
-
-/** The report's states in order (object, state, sure), without part names. */
-export function stateKey(report: PartsReport): string {
-  return [
-    ...report.objects.map((o) => `${norm(o.label)}=${o.presence}`),
-    ...report.parts.map((p) => `${norm(p.object)}:${norm(p.state)}${p.sure ? '' : '?'}`),
-  ].join(',');
 }
 
 /** The part states as one line: what the next look gets as the previous observation. */

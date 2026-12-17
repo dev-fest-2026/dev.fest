@@ -50,9 +50,11 @@ class GeminiStub {
   requests: Array<StructuredRequest<unknown>> = [];
   /** Holds the answer this long (to test overlapping calls). */
   delayMs = 0;
+  waitForAnswer?: Promise<void>;
   fallback = false;
   async generateStructured(req: StructuredRequest<unknown>) {
     this.requests.push(req);
+    await this.waitForAnswer;
     if (this.delayMs) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     if (this.next instanceof Error) throw this.next;
     const response = 'report' in this.next
@@ -278,6 +280,29 @@ describe('Step verification and progression (e2e)', () => {
       outcome: 'APPROVED',
       attempt: { currentStepId: second!.id },
     });
+  });
+
+  it('holds the step when the checked proof is replaced during verification', async () => {
+    const { attempt, base } = await start();
+    const stepId = attempt.steps[0]!.id;
+    await sendPhoto(base, stepId);
+    gemini.next = answer('PASS');
+    let releaseAnswer!: () => void;
+    gemini.waitForAnswer = new Promise<void>((resolve) => { releaseAnswer = resolve; });
+    const before = gemini.requests.length;
+    const checking = verify(base, { stepId, confirmedManualChecks: ['m1'] }, 409).then((r) => r);
+    try {
+      await vi.waitFor(() => expect(gemini.requests.length).toBe(before + 1));
+      await sendPhoto(base, stepId);
+    } finally {
+      releaseAnswer();
+      gemini.waitForAnswer = undefined;
+      await checking;
+    }
+    const after = (await http().get(base).set('Cookie', internCookie).expect(200)).body as Attempt;
+    expect(after.currentStepId).toBe(stepId);
+    const verified = (await verify(base, { stepId, confirmedManualChecks: ['m1'] })).body as VerificationResult;
+    expect(verified.outcome).toBe('APPROVED');
   });
 
   it('only the intern who owns the attempt can verify', async () => {

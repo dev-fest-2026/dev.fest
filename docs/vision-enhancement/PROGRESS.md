@@ -30,3 +30,9 @@
 
 - Reproduced late-look coverage inflation and future-frame selection in controlled replay fixtures. Also reproduced a false readiness cue after a part-identity swap and primary verifier approvals involving blank, conflicting or invalid-threshold synthetic input. No Gemini calls or webcam frames were used.
 - Reconciled the findings with the [paired protocol](evaluation/vision-comparisons.md) and recorded their scope, the proof-race test still needed, deployment constraints and the next research controls in the [second-pass audit](research/second-pass-audit.md). Labeled lab recordings and target-phone checks remain pending.
+
+## Pre-benchmark fixes
+
+- Replay withholds evidence until the first frame is available, checks that selected frames are causal, and credits coverage only when the sampled frame follows the action and the look precedes the next marked action. On the synthetic fixtures, coverage went from 1/2 to 0/2 and the delayed clip's first look moved from 2.0 s to 3.2 s for a first frame at 3.0 s.
+- Observation judge cache entries now match the complete judge input, including part names and evidence. Fallback judgments are excluded from reuse. Verification holds on duplicate mandatory answers, blank evidence and invalid thresholds. A result for a replaced proof cannot advance the step.
+- Keep the [benchmark preflight](evaluation/vision-comparisons.md#preflight-before-scoring-e0) for recorded clips. Run fresh provider comparisons or prove saved answers match the exact input manifest before reusing them. The synthetic replay verifies timing, while labeled footage is still needed to measure accuracy.

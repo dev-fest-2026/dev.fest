@@ -72,14 +72,14 @@ describe('stage 2 cache', () => {
     const generateStructured = vi.fn()
       .mockResolvedValueOnce({ data: report, model: 'm', latencyMs: 1, fallback: false })
       .mockResolvedValueOnce({ data: judgement, model: 'm', latencyMs: 1, fallback: false })
-      .mockResolvedValueOnce({ data: { ...report, parts: report.parts.map((p) => (p.part === 'thumb' ? { ...p, part: 'Thumb', evidence: 'other words' } : p)) }, model: 'm', latencyMs: 1, fallback: false })
-      .mockResolvedValueOnce({ data: { ...report, change: 'index finger raised' }, model: 'm', latencyMs: 1, fallback: false })
+      .mockResolvedValueOnce({ data: report, model: 'm', latencyMs: 1, fallback: false })
+      .mockResolvedValueOnce({ data: { ...report, parts: report.parts.map((p, i) => ({ ...p, part: report.parts[(i + 1) % report.parts.length]!.part })) }, model: 'm', latencyMs: 1, fallback: false })
       .mockResolvedValueOnce({ data: judgement, model: 'm', latencyMs: 1, fallback: false });
     await analyseFrame({ generateStructured }, step, img(9), [], null, [], cache);
     const again = await analyseFrame({ generateStructured }, step, img(9), [], null, [], cache);
     expect(generateStructured).toHaveBeenCalledTimes(3);
     expect(again.data.guide?.target).toBe('index finger');
-    await analyseFrame({ generateStructured }, step, img(9), [], null, [], cache); // a new action: judged again
+    await analyseFrame({ generateStructured }, step, img(9), [], null, [], cache); // swapped identities: judged again
     expect(generateStructured).toHaveBeenCalledTimes(5);
   });
 });

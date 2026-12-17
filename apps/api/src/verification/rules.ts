@@ -25,8 +25,12 @@ export function judge(
   { minConfidence = DEFAULT_MIN_CONFIDENCE, fallback = false } = {},
 ): Judgement {
   const answers = new Map<string, CheckVerdict>();
+  const duplicates = new Set<string>();
+  const validThreshold = Number.isFinite(minConfidence) && minConfidence >= 0 && minConfidence <= 1;
   for (const check of output.checks) {
-    if (!answers.has(check.criterionId)) {
+    if (answers.has(check.criterionId)) {
+      duplicates.add(check.criterionId);
+    } else {
       answers.set(check.criterionId, {
         ...check,
         confidence: Math.min(1, Math.max(0, check.confidence)),
@@ -35,7 +39,7 @@ export function judge(
   }
   const checks = criteria.map(
     (c): CheckVerdict =>
-      answers.get(c.id) ?? {
+      (duplicates.has(c.id) ? undefined : answers.get(c.id)) ?? {
         criterionId: c.id,
         result: 'UNCERTAIN',
         evidence: 'No answer for this criterion',
@@ -66,7 +70,7 @@ export function judge(
   }
   const unclear = mandatory.filter((c) => {
     const v = verdict.get(c.id)!;
-    return v.result === 'UNCERTAIN' || v.confidence < minConfidence;
+    return v.result === 'UNCERTAIN' || !v.evidence.trim() || !validThreshold || v.confidence < minConfidence;
   });
   if (unclear.length > 0) {
     return {

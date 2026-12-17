@@ -38,6 +38,16 @@ const output = (
 });
 
 describe('judge (verification rule engine)', () => {
+  it('holds malformed mandatory answers and invalid thresholds', () => {
+    const pass = check('c1', 'PASS');
+    const fail = check('c1', 'FAIL');
+    const other = check('c2', 'PASS');
+    for (const answers of [[{ ...pass, evidence: ' ' }, other], [pass, fail, other], [fail, pass, other]]) {
+      expect(judge(criteria, output(answers)).outcome).toBe('INSUFFICIENT_EVIDENCE');
+    }
+    expect(judge(criteria, output([pass, other]), { minConfidence: NaN }).outcome).toBe('INSUFFICIENT_EVIDENCE');
+  });
+
   it('approves only when every mandatory criterion passes clearly', () => {
     const r = judge(
       criteria,
