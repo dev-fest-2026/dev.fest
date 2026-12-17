@@ -1,5 +1,8 @@
 # Progress • 17 December 2026
 
-Setup complete. Coordinator verified remote refs, attached a worktree and ran the [baseline](BASELINE.md). Read-only historical and architecture reviews informed [research](research/history.md) and [integration boundaries](ARCHITECTURE.md). See [evaluation](evaluation/replay.md) for input requirements.
-
-No active candidate or frozen performance protocol. Missing lab videos block measured comparisons. The original local stub patch previously passed 35/35 separately. Next handoff is the [test designer's reproduction](NEXT-STEPS.md).
+- The original [functional baseline](BASELINE.md) remains pinned to `dcd11d8`. The earlier local Gemini stub repair remains in the original checkout. Its separate passing run does not change the submitted baseline.
+- Research and evaluation design ran as separate read-only sessions. Their results are in the [shortlist](research/shortlist.md), [scorecard](evaluation/scorecard.md), [dataset template](evaluation/dataset-manifest.example.json) and [replay guide](evaluation/replay.md). The updated [24-hour plan](NEXT-STEPS.md) replaces the earlier eight-hour allocation.
+- Executed the unchanged heartbeat harness on 151 synthetic samples over 60 simulated seconds. It emitted four looks for two synthetic changes and no evidence keyframes. Current-frame chronology passed in that trace. The 1.2 s action-end-to-look times are simulated. There were no model calls, JPEG processing or browser camera playback. Run logs are in `.turbo/audit/framework-replay/`.
+- Reran focused existing suites in the enhancement worktree. The web scheduler, observer and overlay suites passed 57/57. API perception decisions passed 27/27. Those results do not replace end-to-end gate validation.
+- Laboratory recordings and evaluator-only storage have not been supplied. Real recognition, tracking and guidance baselines, numerical margins and hidden final evaluation are pending. There is no active candidate or model installation.
+- An independent read-only review checked the staged file scope, framework requirements and test logs before the documentation checkpoint.

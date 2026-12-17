@@ -1,16 +1,24 @@
 # Working agreement
 
-Read CURRENT-CONTEXT, BASELINE, VALIDATION-RULES and NEXT-STEPS before work. Consult the relevant module docs. Check branch, HEAD, status and worktree first. Preserve others' edits. Never auto-stash, reset, deploy, push or change protected branches. Use one sibling worktree and experiment/<name> branch per independent technology from the recorded checkpoint.
+Start with [context](CURRENT-CONTEXT.md), [baseline](BASELINE.md) and [priorities](NEXT-STEPS.md). Check the branch, HEAD, worktree and status. Preserve other contributors' edits. Use sibling worktrees for parallel writers and record their base SHA. Keep the submitted baseline, existing branches and original local app protected. Production integration requires explicit approval after independent validation.
 
-| Role | Write ownership | Handoff |
+## Roles and ownership
+
+These are six roles. Run only the independent work that benefits from parallel sessions. Use native Codex delegation for scoped reviews and fault triage. Use an isolated worktree with one owner per file set for writes.
+
+| Role | Owns | Passes on |
 | --- | --- | --- |
-| Coordinator | Memory, decisions and integration/ | Assign owners, pin SHAs, review gates and checkpoint |
-| Researcher | research/ | Compare products, papers, pretrained models, established techniques and licenses before custom work |
-| Independent test designer | evaluation/ protocol and fixtures | Freeze metrics, thresholds and split manifest before candidate work |
-| Developer | Assigned module, unit tests and experiments/ | Report implementation SHA, switch, cost and rollback |
-| Independent validator | evaluation/ results | Run frozen protocol on immutable candidate and baseline, never edit candidate |
-| Failure analyst | experiments/ diagnosis | Reproduce from sanitized traces and return a failing case to developer |
+| Engineering coordinator | Context, priorities, resources, decisions and integration | Assigns scope, write paths, base SHA, dependencies, deadline and call budget. Reviews evidence and accepts, revises or rejects |
+| Research | `research/` | Compares published results, products, code, weights, hardware, runtime and licenses. Revisits alternatives when a failure warrants it |
+| Evaluation design | Protocol and public fixtures in `evaluation/`. Labels and split manifest in evaluator-controlled storage | Writes cases from product requirements and freezes eligibility, metrics and budgets before development |
+| Development | Assigned code, unit tests and case record in `experiments/` | Supplies candidate SHA, switch, config, reproducer, resource usage and rollback |
+| Independent validation | Evaluation runs and sanitized results in `evaluation/` | Runs immutable inputs and candidate against the same protocol as baseline. Reports actual results and regressions |
+| Failure analysis | Diagnosis linked from the case record | Gives the failing timestamp, intermediate evidence, suspected or confirmed cause and smallest retest |
 
-Use one Markdown file per case per folder. Link by case ID and record owner, date, input commit, configuration, evidence, limitations and next owner. Coordinator alone updates the shared index in PROGRESS. Keep developer and evaluator access separate. Developers cannot edit frozen criteria or access final data. Never include keys, sessions, raw frames or private recordings.
+Development and validation share the requirements and interface. Developers work from development materials and released validation summaries. Validators leave candidate code untouched. Use evaluator-controlled storage or a separate account or machine to restrict access to final data and labels. Git worktrees and same-session subagents provide code isolation and task scope. Their shared permissions cannot enforce a hidden dataset.
 
-Use local disposable databases and isolated storage. Default to mocks. Live calls need separate nonproduction credentials and a fixed request cap. Production integration requires explicit approval after independent validation.
+## Handoff and cleanliness
+
+Use a case ID across reports. Before work, record owner, assigned paths, baseline, dependencies, permitted inputs, time and API budgets, and expected output. After each run, update the case with command, commit, configuration, evidence, limitations and next owner. The coordinator updates [progress](PROGRESS.md) and [decisions](DECISIONS.md) after material changes. Record rejected configurations and reasons. Review status and diff before staging. Exclude raw media, exports containing frames, private labels, credentials, models and logs from commits.
+
+Run tests with isolated local databases and storage. Default to mocked inference for functional tests. Use separately authorized nonproduction credentials and an explicit call cap for model benchmarks.

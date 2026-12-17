@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "status": "awaiting-recordings",
+  "splitBy": "independent-performance-group",
+  "targetGroupFractions": {
+    "development": 0.6,
+    "validation": 0.2,
+    "final": 0.2
+  },
+  "groups": []
+}
