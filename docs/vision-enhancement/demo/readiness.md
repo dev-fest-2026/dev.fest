@@ -1,0 +1,33 @@
+# Rehearsal and release gates
+
+## Observed on 17 December 2026
+
+- The public health endpoint returned API OK, database up and storage up. This was an unauthenticated GET. Current release SHA, active observer, effective model IDs, billing/quota and session state remain unverified. The 16 December audit reports heartbeat in the deployed web bundle. Source and build config agree that the default is heartbeat in the absence of an override. Record the actual observer label and release metadata in the run sheet.
+- The submitted checkout code maps a prior mistake followed by an `UNCERTAIN` look to “That’s fixed” in `LiveGuide.tsx`. This is a code-path finding. It was not reproduced with a physical camera here. The verification service uses the same rule pass for primary and fallback answers. The judge cache can reuse stage-two responses for later looks. Separate these code findings from measured rates and keep their cases open.
+- Focused existing tests passed, 33 API rule and decision tests plus 40 web observer and guidance tests. Those tests do not resolve the open release gates. Full baseline results, including the e2e fixture and web lint failures, remain in [baseline](../BASELINE.md). Local logs are under `.turbo/audit/demo-readiness/`.
+- The audit flags demo access credentials published in repository history. Treat them as exposed. An authorized release owner should rotate them, revoke affected sessions, remove the public references, and confirm a least-privilege intern login. This check did not authenticate, rotate credentials, change billing, publish data, or deploy.
+
+## Order of work before stage
+
+| Order | Owner | Gate and evidence |
+| --- | --- | --- |
+| 1 | Release owner | Confirm event challenge rules, exact demo revision, runtime mode and model IDs through release metadata and sanitized logs. Resolve exposed credentials and use a separate rehearsal account and permitted data. Check allowance, API cap, logs, and fallback. |
+| 2 | Validation and development | Reproduce the covered-camera correction claim and fallback-only approval with local controlled cases. Require no false correction, no fallback-only advancement and no regression on a primary verified pass. Treat cache reuse as a separate experiment. Review availability trade-off before adopting the fallback policy. |
+| 3 | Evaluator | Run E1 and E2 on the pinned build. Count real photo verdicts separately from unit/e2e assertions. Report a failed or missing gate explicitly and freeze safely. |
+| 4 | Presenter and evaluator | Run E3 and E4 on the intended device and venue-like setup. Choose the observer from evidence. Pick a simple task, retest the selected configuration and run E5 and E6 as time and quota permit. Save a short successful offline backup when authorized. |
+| 5 | Coordinator | Record which gates ran, the selected candidate and observer, and who approved use. If unsafe behavior is observed or real verification remains untested, constrain the live demo to the verified workflow or use the labeled backup. Hold production integration for explicit approval. |
+
+Run the test cards in a dedicated rehearsal environment with a separate account, storage and explicit call budget. Use production only for team-authorized release smoke checks. Avoid test writes to the public demo database. Pin date/time, release, task version, observer and model IDs, network, device, case-set hash, attempts and call cap. Record timeout, insufficient evidence and retries separately. Keep case media, labels and raw inference outputs private.
+
+## Test cards
+
+| ID | Procedure | Record and decision |
+| --- | --- | --- |
+| E1 • False accept and reject | Target 30 eligible wrong or incomplete photos and 15 correct photos. Include missing or wrong components, wrong states and obscured views. Label cases before collection is scored. Run explicit verification using a frozen task and reset attempts. An offline `apps/api/scripts/eval-vision.mjs --mode verify` run can score eligible photos with the real rule engine. Use app-level checks for persisted advancement. | Wrong approved ÷ wrong eligible. Correct rejected ÷ correct eligible. Also report unavailable, unclear, skipped, and whether step position changed. With 0 in 30, say “0 of 30 on this set.” Missing or inadequate evidence advancing is a hard failure. |
+| E2 • Mistake and recovery | Ten trials including three occlusion cases following a visible mistake. Include real visible correction. | Correct part, cue delay, blocked-camera confirmations and whether correction was visible. A blocked condition never confirms a correction. |
+| E3 • Observer choice | Five matched complete rehearsals per mode if budget allows. Pin heartbeat and Live separately and confirm the mode in the UI. Alternate the order where possible. | Compare correct cue latency, advisory false cues, completion, 429/503, fallback and calls. Choose Live only if it improves useful guidance without more false readiness or reliability failures. |
+| E4 • Camera-only | Three minutes of camera movement, background motion and light changes with no intended task action. | False cues, stale overlays and calls by mode. The expected result is no false announcements or confident stale cues. |
+| E5 • Completion | Up to ten independent runs across at least two people, including a first-time user. | Unassisted completions ÷ attempted runs, time, retries and blocking step. Report actual coverage if the window is shorter. |
+| E6 • Bad-day rehearsal | Exercise a cold start, venue-like mobile data and a short connection loss. | Recovery, user-visible error, whether a reload or presenter handoff was needed. Validate the timed backup switch. |
+
+Minimum stage record. Log case ID, time, build, task/step version, observer/model, expected outcome, actual cue or verdict, position before/after, response time, calls, and operator note. Keep state and source timestamps for guidance. Preserve recording groups and holdout access rules from [validation](../VALIDATION-RULES.md).

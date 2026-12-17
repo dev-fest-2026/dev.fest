@@ -6,3 +6,8 @@
 - Reran focused existing suites in the enhancement worktree. The web scheduler, observer and overlay suites passed 57/57. API perception decisions passed 27/27. Those results do not replace end-to-end gate validation.
 - Laboratory recordings and evaluator-only storage have not been supplied. Real recognition, tracking and guidance baselines, numerical margins and hidden final evaluation are pending. There is no active candidate or model installation.
 - An independent read-only review checked the staged file scope, framework requirements and test logs before the documentation checkpoint.
+
+## Round-two demo preparation
+
+- Reconciled the supplied retrospective and technical audit against the repository. See the [run of show, judge brief and release gates](demo/README.md). These take priority for the rehearsal window. Keep perception candidates and release changes subject to the evaluation protocol.
+- Public health responded OK. Runtime revision, model, quotas, live-camera rehearsal and labeled verification error rates remain open. Existing local checks passed 73/73 across five selected files. No production changes or new model calls.

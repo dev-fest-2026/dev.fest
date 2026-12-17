@@ -1,0 +1,5 @@
+# Round-two demo preparation
+
+Use the [10-minute run of show](run-of-show.md), [judge Q&A and evidence notes](judge-brief.md), and [rehearsal and release gates](readiness.md). The team brief specifies a 10-minute presentation and face-to-face Q&A on Saturday, 19 December. GDG lists round two at IIT Sri Lanka that day. The AI Kasthiram public FAQ requires a working prototype with a Google AI product at its core. Check the team's invitation and track materials for judging details and any track-specific requirements. The public finalist announcement and main-conference showcase are later stages. [GDG round-two event](https://gdg.community.dev/events/details/google-gdg-sri-lanka-presents-devfest-sri-lanka-2026-codelabs-day/) · [AI Kasthiram public guidance](https://hack.devfest.lk/)
+
+The [submitted baseline](../BASELINE.md) is `dcd11d8`. This preparation adds documentation to the enhancement worktree. It does not certify the deployed revision. Check the exact candidate and permissions before any production change or new model run.
