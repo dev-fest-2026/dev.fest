@@ -6,3 +6,5 @@
 - Use the existing tracked root `AGENTS.md` and project docs as the coordination index. Run native role-based sessions and isolated writes. Separate hidden final data through actual storage permissions.
 - Adopt a 24-hour elapsed maximum for the parallel phase. Retain the existing app stack. Keep experimental tooling conditional on a measured gap, availability and time. See [technology choices](DEVELOPMENT-PHILOSOPHY.md) and [priorities](NEXT-STEPS.md).
 - Keep functional gates fixed. Derive quantitative margins from the labeled baseline. Current synthetic replay verifies harness execution only. No model selection, candidate integration or final evaluation is authorized by that result.
+
+- Compare existing 640 px, larger full-frame and native-pixel ROI inputs in separate paired trials before adding a detector. If recognition still fails, compare YOLOE text and visual prompts while keeping tracking fixed. Delay WebXR until a repeatable drift case survives matched 2D tracking tests. See [research evidence](research/vision-bottlenecks.md) and [experiment order](evaluation/vision-comparisons.md).

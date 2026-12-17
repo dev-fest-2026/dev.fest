@@ -17,3 +17,5 @@
 SAHI's primary paper evaluates slicing on aerial benchmarks. GuideLens must measure recall, false detections and latency on its own footage. Ultralytics documents visual prompting and tracker motion compensation. Review the terms for the exact implementation and weights before downloads or integration. Published capability does not establish suitability on this laptop or target browser. [SAHI paper](https://arxiv.org/abs/2202.06934) · [YOLOE](https://docs.ultralytics.com/models/yoloe) · [BoT-SORT integration](https://docs.ultralytics.com/modes/track) · [Ultralytics licensing](https://www.ultralytics.com/license)
 
 These are research leads. See [earlier experiments](history.md) before opening a candidate case.
+
+For the later literature review and the live rehearsal failure analysis, see [vision bottlenecks and research](vision-bottlenecks.md) and the [first-lab protocol](../evaluation/vision-comparisons.md).

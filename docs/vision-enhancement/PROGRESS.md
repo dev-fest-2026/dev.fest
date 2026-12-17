@@ -19,3 +19,9 @@
 - Local results were 120 API unit, 109 web unit and 36 API end-to-end tests passed. Type checks and both application builds passed. A cached offline evaluation exercised both model roles with zero Gemini calls. Independent review checked the reproduction, persisted state and retry behavior. See [demo readiness](demo/readiness.md) and `.turbo/audit/p0/`. Physical-camera rehearsal and live-provider evaluation remain pending.
 
 - Browser rehearsal at `d07d7d0` passed both P0 gates through the app with simulated camera input and a stub provider. An obscured, rejected or fallback-only check held step 1. The primary pass advanced to step 2 and survived reload. See [browser rehearsal](demo/readiness.md#local-browser-rehearsal--17-december-2026).
+
+## Research sweep and lab handoff
+
+- Reviewed the six supplied discussions and split independent read-only work among detection, tracking/spatial mapping, and procedural evaluation agents. Reconciled source claims with the repository and rehearsal logs in [vision bottlenecks and research](research/vision-bottlenecks.md).
+- The new [capture and paired-experiment protocol](evaluation/vision-comparisons.md) separates capture, localization, tracking, evidence interpretation and approval. The first comparison holds model and frames fixed and varies image resolution, followed by a separate ROI comparison. Open-vocabulary detection and motion compensation are gated by the resulting failure diagnosis.
+- The focused webcam-free rerun passed 49 API and 33 web tests. Logs are under `.turbo/audit/research-sweep/`. No lab clips were found in this worktree. No new model, checkpoint, paid call, or AR device was used. Published results and prior rehearsal evidence are included with their original conditions.
