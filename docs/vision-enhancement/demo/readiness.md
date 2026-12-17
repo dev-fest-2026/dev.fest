@@ -34,3 +34,17 @@ Run the test cards in a dedicated rehearsal environment with a separate account,
 | E6 • Bad-day rehearsal | Exercise a cold start, venue-like mobile data and a short connection loss. | Recovery, user-visible error, whether a reload or presenter handoff was needed. Validate the timed backup switch. |
 
 Minimum stage record. Log case ID, time, build, task/step version, observer/model, expected outcome, actual cue or verdict, position before/after, response time, calls, and operator note. Keep state and source timestamps for guidance. Preserve recording groups and holdout access rules from [validation](../VALIDATION-RULES.md).
+
+## Local browser rehearsal • 17 December 2026
+
+Ran the production web build from `d07d7d0` at `http://localhost:3001`, with a separate seeded PostgreSQL database and memory proof storage. The isolated harness used synthetic camera frames and a stub Gemini transport. Heartbeat timing was shortened for the rehearsal. Login, camera quality checks, guidance advice, uploads, fallback routing, verification rules and persisted attempt state used the app.
+
+| Check | Observed |
+| --- | --- |
+| Mistake, then cover | Step 1 first displayed “Fix this.” The fully dark frame showed “Too dark.” A partially obscured look then requested an unobstructed view. The alert and speech transcript contained no “That’s fixed” message. |
+| Insufficient photo | The explicit check asked for a clearer photo. The proof stayed pending, with zero approved steps. |
+| Rejected photo | The explicit check showed the mistake and rejected the proof. The app stayed at step 1 with zero approved steps. |
+| Fallback pass | A simulated primary outage selected the fallback. Both criteria passed, but the app asked for a retry and kept step 1 pending. |
+| Primary pass | The explicit check approved and moved to step 2 with one approved step. A browser reload preserved that state. |
+
+The rehearsal tab was left on step 2 with the camera off. The mock parts report did not distinguish the corrected and mistaken visible scenes, so this is not evidence that advisory guidance clears correctly after a real correction. A physical camera, actual model outage and real-photo accuracy remain untested. Local paths and logs are under `.turbo/audit/browser-rehearsal/`.
