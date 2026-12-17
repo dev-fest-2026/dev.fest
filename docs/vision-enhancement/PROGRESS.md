@@ -51,3 +51,9 @@
 - At baseline `b7bd2cf`, two synthetic regressions showed that anchored and static graphics, including the readiness badge, could survive a frame stall and that an old static marker could survive while fresh frames kept arriving. The optical-flow tests for movement, part changes and occlusion passed.
 - Live overlays now require frames from the active source, at most 500 ms since the last sample, and an observation from the current uninterrupted frame history. The default 10 s tracker history also bounds observation age. A gap clears anchors and prevents the previous observation from reappearing. Visibility guidance can remain on screen. The sampler prioritizes presented-frame callbacks and ignores repeated media times in its fallback.
 - All 112 web unit tests and the web TypeScript check passed. The regression covers software timing and simulated pixels. Webcam and pose tests, target hardware timing, and tracking performance on real footage remain deferred until after the exam. No camera or provider requests were used.
+
+## Simulated camera-only pan and target occlusion
+
+- Held a target and independent reference fixed in a synthetic world. Across eight translated 160×120 frames, the rendered region stayed within two pixels per axis of its expected center and the target/reference separation stayed within two pixels per axis.
+- Occluded only the target while the reference remained tracked and frames kept arriving. The target overlay disappeared, stayed gone after reappearance, rejected the pre-occlusion evidence, and returned on a seed from the fresh visible frame. The software checks passed without application changes. Real camera motion, geometry and pose testing remain deferred.
+- All 114 web tests, the web TypeScript check, and lint for the changed test file passed. Zero webcam or provider requests.

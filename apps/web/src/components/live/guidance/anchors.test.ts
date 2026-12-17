@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AnchorTracker, TRACK_H, TRACK_W } from './anchors';
 
 import { resolveScene } from './layout';
+import { placeScene } from './rules';
 import type { Scene } from './scene';
 
 const W = TRACK_W;
@@ -28,11 +29,91 @@ function frame(px: number, py: number, textured = true): Uint8ClampedArray {
   return out;
 }
 
+// Both patches stay fixed in world coordinates. A pan changes only the camera's crop.
+const world = frame(75, 60);
+const referencePatch = frame(14, 14);
+for (let y = 14; y < 14 + SIZE; y++) {
+  for (let x = 14; x < 14 + SIZE; x++) world[y * W + x] = referencePatch[y * W + x]!;
+}
+
+function cameraFrame(dx: number, dy: number, occluded = false): Uint8ClampedArray {
+  const pixels = new Uint8ClampedArray(W * H).fill(128);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const sx = x + dx;
+      const sy = y + dy;
+      if (sx < 0 || sx >= W || sy < 0 || sy >= H) continue;
+      if (occluded && sx >= 71 && sx < 119 && sy >= 56 && sy < 104) continue;
+      pixels[y * W + x] = world[sy * W + sx]!;
+    }
+  }
+  return pixels;
+}
+
 // Grid box [ymin, xmin, ymax, xmax] of the patch at (px, py).
 const boxAt = (px: number, py: number) => [(py / H) * 1000, (px / W) * 1000, ((py + SIZE) / H) * 1000, ((px + SIZE) / W) * 1000] as [number, number, number, number];
 const centre = (b: number[]) => ({ x: ((b[1]! + b[3]!) / 2 / 1000) * W, y: ((b[0]! + b[2]!) / 2 / 1000) * H });
 
 describe('AnchorTracker', () => {
+  it('keeps an overlay on a stationary target during a camera-only pan', () => {
+    const tr = new AnchorTracker();
+    const box = boxAt(75, 60);
+    const overlay: Scene = [{ kind: 'region', box, tone: 'guide', anchor: 'target' }];
+    tr.push(cameraFrame(0, 0), 100);
+    expect(tr.seed('target', box, 100)).toBe(true);
+    expect(tr.seed('reference', boxAt(14, 14), 100)).toBe(true);
+
+    const targetStart = centre(box);
+    const referenceStart = centre(boxAt(14, 14));
+    for (let i = 1; i <= 8; i++) {
+      const now = 100 + i * 100;
+      tr.push(cameraFrame(2 * i, i), now);
+      const shown = resolveScene(overlay, tr, now, 100);
+      expect(shown).toHaveLength(1);
+      const target = centre(tr.get('target')!.box);
+      const reference = centre(tr.get('reference')!.box);
+      const expected = centre(boxAt(75 - 2 * i, 60 - i));
+      expect(Math.abs(target.x - expected.x)).toBeLessThan(2);
+      expect(Math.abs(target.y - expected.y)).toBeLessThan(2);
+      expect(Math.abs(target.x - reference.x - (targetStart.x - referenceStart.x))).toBeLessThan(2);
+      expect(Math.abs(target.y - reference.y - (targetStart.y - referenceStart.y))).toBeLessThan(2);
+      const region = shown[0];
+      if (region?.kind !== 'region') throw new Error('Expected a tracked region');
+      const drawn = centre(region.box);
+      expect(Math.abs(drawn.x - expected.x)).toBeLessThan(2);
+      expect(Math.abs(drawn.y - expected.y)).toBeLessThan(2);
+    }
+  });
+
+  it('hides the lost target through occlusion and reappearance until reseeded from fresh evidence', () => {
+    const tr = new AnchorTracker();
+    const marker = ([y0, x0, y1, x1]: ReturnType<typeof boxAt>): Scene => [
+      { kind: 'marker', at: [(y0 + y1) / 2, (x0 + x1) / 2], tone: 'guide', anchor: 'target' },
+    ];
+    const before = boxAt(75, 60);
+    tr.push(cameraFrame(0, 0), 100);
+    expect(tr.seed('target', before, 100)).toBe(true);
+    expect(tr.seed('reference', boxAt(14, 14), 100)).toBe(true);
+    const overlay = placeScene(marker(before), (a) => !!tr.get(a), true);
+    expect(resolveScene(overlay, tr, 100, 100)).toHaveLength(1);
+
+    tr.push(cameraFrame(2, 1, true), 200);
+    expect(tr.get('reference')).not.toBeNull();
+    expect(resolveScene(overlay, tr, 200, 100)).toEqual([]);
+    tr.push(cameraFrame(4, 2, true), 300);
+    expect(resolveScene(overlay, tr, 300, 100)).toEqual([]);
+
+    tr.push(cameraFrame(6, 3), 400);
+    expect(resolveScene(overlay, tr, 400, 100)).toEqual([]);
+    expect(tr.seed('target', before, 100)).toBe(false);
+    expect(resolveScene(overlay, tr, 400, 100)).toEqual([]);
+
+    const after = boxAt(69, 57);
+    expect(tr.seed('target', after, 400)).toBe(true);
+    const fresh = placeScene(marker(after), (a) => !!tr.get(a), true);
+    expect(resolveScene(fresh, tr, 400, 400)).toMatchObject(marker(after));
+  });
+
   it('hides tracked and static overlays when video stalls, and requires a fresh look after a gap', () => {
     const tr = new AnchorTracker();
     const box = boxAt(40, 40);
