@@ -36,3 +36,7 @@
 - Replay withholds evidence until the first frame is available, checks that selected frames are causal, and credits coverage only when the sampled frame follows the action and the look precedes the next marked action. On the synthetic fixtures, coverage went from 1/2 to 0/2 and the delayed clip's first look moved from 2.0 s to 3.2 s for a first frame at 3.0 s.
 - Observation judge cache entries now match the complete judge input, including part names and evidence. Fallback judgments are excluded from reuse. Verification holds on duplicate mandatory answers, blank evidence and invalid thresholds. A result for a replaced proof cannot advance the step.
 - Keep the [benchmark preflight](evaluation/vision-comparisons.md#preflight-before-scoring-e0) for recorded clips. Run fresh provider comparisons or prove saved answers match the exact input manifest before reusing them. The synthetic replay verifies timing, while labeled footage is still needed to measure accuracy.
+## Autonomous checkpoint
+
+- EVAL-01 now binds offline answers to exact inputs and rejects missing or mismatched responses without a provider call. Independent validation passed alongside local unit, replay and test-database regressions. See the [autonomous checkpoint](AUTONOMOUS-PHASE.md#checkpoint-and-handoff).
+- The [physical backlog](evaluation/physical-validation.md) prioritizes the two observation cover paths and the recorded E0 capture. No matching source recordings or new real-camera evidence were available in this phase.

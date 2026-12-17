@@ -10,7 +10,8 @@
 //       --from vision-results.json --confirm 3
 //   Options: --mode verify|observe|both (default both), --only id1,id2
 //
-// Missing photos are skipped and listed, so a partial photo set can already be measured.
+// All selected media must be present. --from is an offline-only input.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -46,18 +47,31 @@ const wanted = (id) => !only || only.has(id);
 const doVerify = args.mode !== 'observe';
 const doObserve = args.mode !== 'verify';
 
-// Raw model answers by key; reused from --from, so re-scoring costs no calls.
-const cache = args.from ? JSON.parse(readFileSync(args.from, 'utf8')).answers ?? {} : {};
+// Keep provider provenance with the export. No credentials enter the artifact.
+const offline = args.from !== undefined;
+const saved = offline ? JSON.parse(readFileSync(args.from, 'utf8')) : null;
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+if (offline && (!isRecord(saved) || saved.version !== 1 || !isRecord(saved.answers) || !isRecord(saved.modelConfig))) {
+  throw new Error('Unsupported saved-answer export. Capture a fresh versioned export.');
+}
+const modelConfig = saved?.modelConfig ?? {
+  verify: process.env.GEMINI_VERIFY_MODEL ?? null,
+  observe: process.env.GEMINI_OBSERVE_MODEL ?? null,
+};
+for (const job of [...(doVerify ? ['verify'] : []), ...(doObserve ? ['observe'] : [])]) {
+  const requested = process.env[`GEMINI_${job.toUpperCase()}_MODEL`];
+  if (offline && requested !== undefined && requested !== modelConfig[job])
+    throw new Error(`Saved ${job} model configuration does not match the requested configuration.`);
+}
+const cache = saved?.answers ?? Object.create(null);
 let gemini;
 let calls = 0;
 
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
-const missing = new Set();
 function image(file) {
   const path = resolve(photoDir, file);
   if (!existsSync(path)) {
-    missing.add(file);
-    return null;
+    throw new Error(`Missing selected media: ${file}`);
   }
   return { bytes: readFileSync(path), mimeType: MIME[extname(file).toLowerCase()] ?? 'image/jpeg' };
 }
@@ -81,10 +95,15 @@ function visionStep(id) {
     nextStep: next ? { title: next.title, instruction: next.instruction } : null,
   };
 }
-const references = (id) => (fixture.steps.find((s) => s.id === id).references ?? []).map(image).filter(Boolean);
+const references = (id) => (fixture.steps.find((s) => s.id === id).references ?? []).map(image);
 
-async function answer(key, run) {
-  if (cache[key]) return cache[key];
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const mediaIdentity = ({ bytes, mimeType }) => [mimeType, sha256(bytes)];
+
+async function answer(id, step, photo, refs, run) {
+  const key = `${id}:${sha256(JSON.stringify([step, mediaIdentity(photo), refs.map(mediaIdentity)]))}`;
+  if (Object.hasOwn(cache, key)) return cache[key];
+  if (offline) throw new Error(`No matching saved answer for ${id}. Check the media, references and step context.`);
   if (!gemini) {
     const { GeminiService } = await import('../dist/gemini/gemini.service.js');
     gemini = new GeminiService({ get: (k) => process.env[k] });
@@ -109,13 +128,31 @@ const note = (a, kind) => {
   if (a.model) models.add(`${a.model}${a.fallback ? ' (fallback)' : ''}`);
 };
 
+// Check all selected files before starting any provider work.
+const singles = fixture.single.filter((c) => wanted(c.id));
+const sequences = doObserve ? fixture.sequences.filter((s) => wanted(s.id)) : [];
+const ids = [...singles, ...sequences].map((item) => item.id);
+if (!ids.length) throw new Error('No selected evaluation cases.');
+if (new Set(ids).size !== ids.length) throw new Error('Selected case IDs must be unique.');
+for (const c of singles) {
+  visionStep(c.step);
+  image(c.photo);
+  references(c.step);
+}
+for (const s of sequences) {
+  visionStep(s.step);
+  references(s.step);
+  if (!s.frames.length) throw new Error(`No frames for sequence ${s.id}.`);
+  for (const frame of s.frames) image(frame.photo);
+}
+
 // ---- single photos: verification (formal) and one-frame observation (raw candidate) ----
-for (const c of fixture.single.filter((c) => wanted(c.id))) {
+for (const c of singles) {
   const step = visionStep(c.step);
   const photo = image(c.photo);
-  if (!photo) continue;
+  const refs = references(c.step);
   if (doVerify) {
-    const a = await answer(`verify:${VERIFY_PROMPT_VERSION}:${c.id}`, () => checkPhoto(gemini, step, photo, references(c.step)));
+    const a = await answer(`verify:${VERIFY_PROMPT_VERSION}:${c.id}`, step, photo, refs, () => checkPhoto(gemini, step, photo, refs));
     note(a, 'verify');
     const got = a.error ? 'ERROR' : judge(step.criteria, a.data, { fallback: a.fallback }).outcome;
     verifyRows.push({
@@ -127,7 +164,7 @@ for (const c of fixture.single.filter((c) => wanted(c.id))) {
     });
   }
   if (doObserve) {
-    const a = await answer(`observe:${OBSERVE_PROMPT_VERSION}:${c.id}`, () => analyseFrame(gemini, step, photo, references(c.step), null));
+    const a = await answer(`observe:${OBSERVE_PROMPT_VERSION}:single:${c.id}`, step, photo, refs, () => analyseFrame(gemini, step, photo, refs, null));
     note(a, 'observe');
     if (a.error) {
       observeRows.push({ case: c.id, frame: 1, truth: c.truth, candidate: 'ERROR', phase: '-', mistake: '', change: '' });
@@ -141,14 +178,14 @@ for (const c of fixture.single.filter((c) => wanted(c.id))) {
 // ---- sequences: the heartbeat's memory carried frame to frame ----
 const sequenceStats = [];
 if (doObserve) {
-  for (const s of fixture.sequences.filter((s) => wanted(s.id))) {
+  for (const s of sequences) {
     const step = visionStep(s.step);
+    const refs = references(s.step);
     let memory = null;
     const rows = [];
     for (const [i, f] of s.frames.entries()) {
       const photo = image(f.photo);
-      if (!photo) break; // a sequence needs every frame in order
-      const a = await answer(`observe:${OBSERVE_PROMPT_VERSION}:${s.id}:${i}`, () => analyseFrame(gemini, step, photo, references(s.step), memory));
+      const a = await answer(`observe:${OBSERVE_PROMPT_VERSION}:sequence:${s.id}:${i}`, step, photo, refs, () => analyseFrame(gemini, step, photo, refs, memory));
       note(a, 'observe');
       if (a.error) {
         rows.push({ case: s.id, frame: i + 1, truth: f.truth, candidate: 'ERROR', phase: '-', mistake: '', change: '', action: f.action, latencyMs: 0 });
@@ -218,7 +255,10 @@ const summary = {
     guidanceLatency: sequenceStats,
     medianLatencyMs: median(latencies.observe),
   },
-  missingPhotos: [...missing],
+  availability: {
+    verify: { planned: verifyRows.length, answered: verifyRows.filter((r) => r.got !== 'ERROR').length, providerErrors: verifyRows.filter((r) => r.got === 'ERROR').length },
+    observe: { planned: observeRows.length, answered: scored.length, providerErrors: observeRows.length - scored.length },
+  },
 };
 
 if (verifyRows.length) {
@@ -232,6 +272,6 @@ if (observeRows.length) {
 console.log(JSON.stringify(summary, null, 1));
 
 if (args.save) {
-  writeFileSync(args.save, JSON.stringify({ savedAt: new Date().toISOString(), answers: cache }, null, 1));
+  writeFileSync(args.save, JSON.stringify({ version: 1, savedAt: new Date().toISOString(), modelConfig, answers: cache }, null, 1));
   console.log(`answers saved to ${args.save}`);
 }
