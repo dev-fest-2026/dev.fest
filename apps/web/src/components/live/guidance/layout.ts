@@ -95,7 +95,7 @@ export function trackedAlpha(confidence: number): number {
 }
 
 export function resolveScene(scene: Scene, tracker: AnchorTracker | null, now: number, capturedAt?: number): Scene {
-  if (capturedAt !== undefined && !tracker?.canPlace(now, capturedAt)) {
+  if (capturedAt !== undefined && (tracker?.clearViewPrompt || !tracker?.canPlace(now, capturedAt))) {
     return scene.filter((p) => p.kind === 'badge' && p.tone === 'caution');
   }
   return scene.flatMap((p) => {

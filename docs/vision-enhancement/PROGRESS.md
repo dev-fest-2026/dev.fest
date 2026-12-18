@@ -75,3 +75,9 @@
 - Simulated a known ambiguous overlap followed by two identity assignments. The separated frames were byte-identical whether the objects kept or exchanged identities. Both runs kept the overlay hidden and refused to reseed from the pre-overlap observation.
 - In the no-cue control, the two objects exchanged identity between sampled frames without altering any pixels or preceding evidence. The tracker returned the same visible overlay as for an unchanged scene. No automatic suppression is possible from that pixel sequence alone. No application logic changed.
 - All 124 web tests passed. No webcam, pose work, or Gemini requests were used. Physical validation remains deferred.
+
+## Clearer-view prompt after overlap
+
+- A detected overlap now displays an accessible prompt to separate the objects and look again. The hold suppresses spatial overlays and readiness badges while preserving visibility warnings.
+- A fresh tracked target with clear guide evidence, or two agreeing post-overlap looks, can release the hold. A stale result, an uncertain result, or a fresh result with only an unrelated track leaves it active. The simulated crossing checks the prompt, the hold, and recovery on the intended target.
+- All 124 web tests passed. The check uses synthetic pixels and model-result inputs. Pixel-identical swaps without a detectable overlap remain indistinguishable. No webcam, pose, or Gemini requests were used.

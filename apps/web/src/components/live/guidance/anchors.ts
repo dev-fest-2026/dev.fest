@@ -112,6 +112,7 @@ export class AnchorTracker {
   private last: Gray[] | null = null;
   private continuousSince = Infinity;
   private ambiguityAt = -Infinity;
+  private overlapAt: number | null = null;
   private anchors = new Map<string, Anchor>();
   private parts = new Map<string, Part>();
   /** Increases with every sample, so a renderer knows when anchors may have moved. */
@@ -231,6 +232,21 @@ export class AnchorTracker {
     return true;
   }
 
+  get clearViewPrompt(): string | null {
+    return this.overlapAt === null ? null : 'Show a clearer view. Separate the overlapping objects, then look again.';
+  }
+
+  isAfterOverlap(capturedAt: number): boolean {
+    return this.overlapAt === null || capturedAt > this.overlapAt;
+  }
+
+  /** Release the hold only when a fresh, identified target is successfully tracked. */
+  confirmClearView(id: string, capturedAt: number, now: number): void {
+    if (this.overlapAt === null || !this.canPlace(now, capturedAt) || !this.get(id)) return;
+    this.overlapAt = null;
+    this.version++;
+  }
+
   /** A live sample and an observation from the same uninterrupted, bounded history. */
   canPlace(now: number, capturedAt: number): boolean {
     const latest = this.samples.at(-1);
@@ -318,6 +334,8 @@ export class AnchorTracker {
       const { cx, cy, w, h, patch } = anchor;
       const current = this.patch(next[0]!.data, { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 });
       if (patchChange(patch, current) > ANCHOR_PATCH_CHANGE) {
+        // A patch break can reveal the occlusion before the boxes substantially overlap.
+        this.dropAmbiguous(anchors, t, 0.01);
         // All of these anchors describe an older scene. Do not let surviving points keep it visible.
         anchors.clear();
         this.ambiguityAt = Math.max(this.ambiguityAt, t);
@@ -329,7 +347,7 @@ export class AnchorTracker {
   }
 
   /** Similar-sized, independently located anchors cannot keep identity through substantial overlap. */
-  private dropAmbiguous(anchors: Map<string, Anchor>, t: number): void {
+  private dropAmbiguous(anchors: Map<string, Anchor>, t: number, minOverlap = 0.25): void {
     const entries = [...anchors];
     const ambiguous = new Set<string>();
     const area = ([y0, x0, y1, x1]: GridBox) => (y1 - y0) * (x1 - x0);
@@ -347,12 +365,15 @@ export class AnchorTracker {
         // A guide and an object can name the same seeded patch.
         if ((a.allowAlias || b.allowAlias) &&
           intersection(a.origin, b.origin) >= 0.8 * Math.min(area(a.origin), area(b.origin))) continue;
-        if (intersection(box(a), box(b)) < 0.25 * smaller) continue;
+        if (intersection(box(a), box(b)) < minOverlap * smaller) continue;
         ambiguous.add(id);
         ambiguous.add(otherId);
       }
     }
-    if (ambiguous.size) this.ambiguityAt = Math.max(this.ambiguityAt, t);
+    if (ambiguous.size) {
+      this.ambiguityAt = Math.max(this.ambiguityAt, t);
+      this.overlapAt = Math.max(this.overlapAt ?? -Infinity, t);
+    }
     for (const id of ambiguous) anchors.delete(id);
   }
 

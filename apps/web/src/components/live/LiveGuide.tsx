@@ -131,18 +131,22 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
   const tracker = useAnchors(videoRef, open ? camera.stream : null);
   const [anchored, setAnchored] = useState<{ result: ObservationResult; labels: Set<string>; confirmed: boolean; capturedAt: number } | null>(null);
   /** The last answer and whether its guide agreed with the one before (two looks on the same part). */
-  const guideHistory = useRef<{ result: ObservationResult; confirmed: boolean } | null>(null);
+  const guideHistory = useRef<{ result: ObservationResult; confirmed: boolean; capturedAt: number } | null>(null);
   // Each answer re-places the anchors on the parts it boxed, in the frame it analysed; a box with
   // nothing to follow stays untracked (shown only while the picture is unchanged).
   useEffect(() => {
     if (!observation) return;
+    const capturedAt = observedAt.current;
     let confirmed = guideHistory.current?.result === observation && guideHistory.current.confirmed;
     if (guideHistory.current?.result !== observation) {
-      const before = guideHistory.current?.result.stepId === observation.stepId ? guideHistory.current.result.guide : null;
-      confirmed = agrees(before, observation.guide);
-      guideHistory.current = { result: observation, confirmed };
+      const prior = guideHistory.current;
+      const isMistake = observation.phase === 'MISTAKE';
+      const before = prior?.result.stepId === observation.stepId &&
+        (prior.result.phase === 'MISTAKE') === isMistake && tracker?.isAfterOverlap(prior.capturedAt) !== false
+        ? (isMistake ? prior.result.mistake?.where : prior.result.guide) : null;
+      confirmed = agrees(before, isMistake ? observation.mistake?.where : observation.guide);
+      guideHistory.current = { result: observation, confirmed, capturedAt };
     }
-    const capturedAt = observedAt.current;
     const labels = new Set<string>();
     if (tracker) {
       tracker.clear();
@@ -159,6 +163,12 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
       if (observation.guide && seedPart(TARGET_ANCHOR, observation.guide.box2d)) labels.add(TARGET_ANCHOR);
       const wrong = observation.mistake?.where;
       if (wrong && seedPart(MISTAKE_ANCHOR, wrong.box2d)) labels.add(MISTAKE_ANCHOR);
+      if (observation.phase === 'MISTAKE' && confirmed) {
+        tracker.confirmClearView(MISTAKE_ANCHOR, capturedAt, performance.now());
+      } else if ((observation.phase === 'IN_PROGRESS' || observation.phase === 'NOT_STARTED') &&
+        guideShown(observation.guide, confirmed, labels.has(TARGET_ANCHOR))) {
+        tracker.confirmClearView(TARGET_ANCHOR, capturedAt, performance.now());
+      }
     }
     setAnchored({ result: observation, labels, confirmed, capturedAt });
   }, [tracker, observation]);
