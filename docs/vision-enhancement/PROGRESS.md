@@ -93,3 +93,8 @@
 - Raised the isolated benchmark cap to 28 and carried prior use forward. Eight additional observation requests completed the saved R7 placement retry and two D7 paired crop comparisons. One D7 connection failure required an exact-input retry. Cumulative usage is 20 of 28, with all eight remaining reserved for verification.
 - Manual R7 crop recovered the miss and the text placement check returned SATISFIED. Automatic crops from same-frame coarse D7 boxes improved both IoUs, 0.685→0.923 and 0.705→0.846, while presence and placement stayed correct. The automatic proposal abstained on the original R7 miss.
 - Added an offline proposal and coordinate transform with focused tests. All six benchmark-tool tests passed. No live runtime or verification policy changed. Frozen labels and media stay in the private local intake. Promotion requires independent groups and an automatic strategy for targets without coarse localization.
+
+## Reference-image ROI experiment
+
+- Independently reviewed all three native-resolution Drive photos and used IMG_9003 as the primary geometry reference. Manufacturer and image searches found no verified public host-board or revision match.
+- The offline matcher recovered R7 without a coarse detection, matched the prior D7 crop on one recording, and abstained on the second D7. Two synthetic negative controls abstained. Five observation requests were dispatched with zero verification requests. See the [reference ROI report](REFERENCE-ROI.md) for matched metrics and limits.
