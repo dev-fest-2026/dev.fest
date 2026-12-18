@@ -81,3 +81,9 @@
 - A detected overlap now displays an accessible prompt to separate the objects and look again. The hold suppresses spatial overlays and readiness badges while preserving visibility warnings.
 - A fresh tracked target with clear guide evidence, or two agreeing post-overlap looks, can release the hold. A stale result, an uncertain result, or a fresh result with only an unrelated track leaves it active. The simulated crossing checks the prompt, the hold, and recovery on the intended target.
 - All 124 web tests passed. The check uses synthetic pixels and model-result inputs. Pixel-identical swaps without a detectable overlap remain indistinguishable. No webcam, pose, or Gemini requests were used.
+
+## Eight-hour vision mission readiness
+
+- Verified all nine safeguards and ran both builds, 124 web tests, 121 API unit tests, 37 test-database tests and both synthetic replay fixtures.
+- Implemented and exercised the offline 640/native frame export, paired manifests, exact-input report and bounded observation mode. Three simulated/browser smoke frame pairs and three Node tests verified tool behavior. Independent reviewers froze the pairing rules and inspected the implementation.
+- [Mission plan and readiness report](EIGHT-HOUR-MISSION.md). Arduino footage and frozen physical annotations remain the dependencies for comparative recognition and cost results.

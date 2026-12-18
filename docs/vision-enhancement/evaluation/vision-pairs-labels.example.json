@@ -1,0 +1,39 @@
+{
+  "group": "replace-with-independent-recording-group",
+  "steps": [
+    {
+      "id": "step-1",
+      "title": "Identify the specified component",
+      "instruction": "Replace with the approved Arduino task step.",
+      "expectedResult": "Replace with the visible evidence required by the task.",
+      "requiredObjects": [
+        "replace-with-component"
+      ],
+      "commonMistakes": [],
+      "verificationCriteria": []
+    }
+  ],
+  "single": [
+    {
+      "id": "visible-component",
+      "step": "step-1",
+      "frame": "frame-0001",
+      "truth": "IN_PROGRESS",
+      "visibility": "visible",
+      "physicalState": "replace-with-measured-state",
+      "components": [
+        {
+          "label": "replace-with-component",
+          "box2d": [
+            100,
+            200,
+            150,
+            260
+          ],
+          "nativeWidthPx": 12,
+          "identity": "replace-with-stable-instance-id"
+        }
+      ]
+    }
+  ]
+}

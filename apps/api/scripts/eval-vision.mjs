@@ -21,13 +21,14 @@ const { values: args } = parseArgs({
     cases: { type: 'string' },
     from: { type: 'string' },
     save: { type: 'string' },
+    report: { type: 'string' },
     mode: { type: 'string', default: 'both' },
     confirm: { type: 'string' },
     only: { type: 'string' },
   },
 });
 if (!args.cases || !['verify', 'observe', 'both'].includes(args.mode)) {
-  console.error('Usage: --cases <cases.json> [--from <results.json>] [--save <results.json>] [--mode verify|observe|both] [--confirm N] [--only ids]');
+  console.error('Usage: --cases <cases.json> [--from <results.json>] [--save <results.json>] [--report <observations.json>] [--mode verify|observe|both] [--confirm N] [--only ids]');
   process.exit(2);
 }
 
@@ -49,6 +50,16 @@ const doObserve = args.mode !== 'verify';
 
 // Keep provider provenance with the export. No credentials enter the artifact.
 const offline = args.from !== undefined;
+if (fixture.single.some((c) => c.arm === 'current' || c.arm === 'native')) {
+  if (doVerify) throw new Error('Paired resolution cases require --mode observe.');
+  if (!offline) {
+    const limit = Number(process.env.GEMINI_CALL_BUDGET);
+    const reserve = Number(process.env.GEMINI_VERIFY_RESERVE);
+    if (!Number.isInteger(limit) || !Number.isInteger(reserve) || reserve < 8 || limit <= reserve) {
+      throw new Error('Set an explicit GEMINI_CALL_BUDGET and reserve at least eight verification requests.');
+    }
+  }
+}
 const saved = offline ? JSON.parse(readFileSync(args.from, 'utf8')) : null;
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 if (offline && (!isRecord(saved) || saved.version !== 1 || !isRecord(saved.answers) || !isRecord(saved.modelConfig))) {
@@ -66,6 +77,7 @@ for (const job of [...(doVerify ? ['verify'] : []), ...(doObserve ? ['observe'] 
 const cache = saved?.answers ?? Object.create(null);
 let gemini;
 let calls = 0;
+let initialProviderUsage = 0;
 
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 function image(file) {
@@ -107,11 +119,12 @@ async function answer(id, step, photo, refs, run) {
   if (!gemini) {
     const { GeminiService } = await import('../dist/gemini/gemini.service.js');
     gemini = new GeminiService({ get: (k) => process.env[k] });
+    initialProviderUsage = gemini.usage().used;
   }
   calls++;
   try {
-    const { data, model, latencyMs, fallback } = await run();
-    cache[key] = { data, model, latencyMs, fallback };
+    const { data, model, latencyMs, fallback, tokens } = await run();
+    cache[key] = { data, model, latencyMs, fallback, tokens };
   } catch (error) {
     // Unavailable is recorded as such and never scored as a pass.
     cache[key] = { error: error.message };
@@ -121,6 +134,7 @@ async function answer(id, step, photo, refs, run) {
 
 const verifyRows = [];
 const observeRows = [];
+const observations = [];
 const latencies = { verify: [], observe: [] };
 const models = new Set();
 const note = (a, kind) => {
@@ -166,6 +180,7 @@ for (const c of singles) {
   if (doObserve) {
     const a = await answer(`observe:${OBSERVE_PROMPT_VERSION}:single:${c.id}`, step, photo, refs, () => analyseFrame(gemini, step, photo, refs, null));
     note(a, 'observe');
+    if (args.report) observations.push({ id: c.id, pairId: c.pairId, arm: c.arm, pts: c.pts, resolutionChanged: c.resolutionChanged, ...a });
     if (a.error) {
       observeRows.push({ case: c.id, frame: 1, truth: c.truth, candidate: 'ERROR', phase: '-', mistake: '', change: '' });
       continue;
@@ -232,7 +247,8 @@ const summary = {
   models: [...models],
   prompts: { verify: VERIFY_PROMPT_VERSION, observe: OBSERVE_PROMPT_VERSION },
   confirmations,
-  geminiCallsThisRun: calls,
+  geminiCallsThisRun: calls, // evaluator jobs, retained for existing exports
+  providerRequestsThisRun: gemini ? gemini.usage().used - initialProviderUsage : 0,
   verify: doVerify && {
     correct: pct(verifyRows.filter((r) => r.ok === 'yes').length, verifyRows.length),
     // Headline: wrong or unclear work approved. Must be 0.
@@ -270,6 +286,10 @@ if (observeRows.length) {
   console.table(observeRows.map(({ latencyMs, action, ...r }) => r));
 }
 console.log(JSON.stringify(summary, null, 1));
+
+if (args.report) {
+  writeFileSync(args.report, JSON.stringify({ summary, observations }, null, 2));
+}
 
 if (args.save) {
   writeFileSync(args.save, JSON.stringify({ version: 1, savedAt: new Date().toISOString(), modelConfig, answers: cache }, null, 1));

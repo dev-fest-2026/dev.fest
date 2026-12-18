@@ -1,5 +1,7 @@
 # One-day plan • 24 elapsed hours maximum
 
+For the current Arduino recording window, follow the shorter [eight-hour mission](EIGHT-HOUR-MISSION.md).
+
 Hours are relative to the team's start of the development window. Parallel sessions may overlap. Preserve time for a stable demo and let contributors work normal shifts.
 
 | Elapsed | Work and exit condition |
