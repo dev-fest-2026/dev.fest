@@ -87,3 +87,9 @@
 - Verified all nine safeguards and ran both builds, 124 web tests, 121 API unit tests, 37 test-database tests and both synthetic replay fixtures.
 - Implemented and exercised the offline 640/native frame export, paired manifests, exact-input report and bounded observation mode. Three simulated/browser smoke frame pairs and three Node tests verified tool behavior. Independent reviewers froze the pairing rules and inspected the implementation.
 - [Mission plan and readiness report](EIGHT-HOUR-MISSION.md). Arduino footage and frozen physical annotations remain the dependencies for comparative recognition and cost results.
+
+## Arduino automatic ROI follow-up
+
+- Raised the isolated benchmark cap to 28 and carried prior use forward. Eight additional observation requests completed the saved R7 placement retry and two D7 paired crop comparisons. One D7 connection failure required an exact-input retry. Cumulative usage is 20 of 28, with all eight remaining reserved for verification.
+- Manual R7 crop recovered the miss and the text placement check returned SATISFIED. Automatic crops from same-frame coarse D7 boxes improved both IoUs, 0.685→0.923 and 0.705→0.846, while presence and placement stayed correct. The automatic proposal abstained on the original R7 miss.
+- Added an offline proposal and coordinate transform with focused tests. All six benchmark-tool tests passed. No live runtime or verification policy changed. Frozen labels and media stay in the private local intake. Promotion requires independent groups and an automatic strategy for targets without coarse localization.
