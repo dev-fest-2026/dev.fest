@@ -65,6 +65,69 @@ const pair = (targetX: number | null, otherX: number, y = 40) => {
 };
 
 describe('AnchorTracker', () => {
+  it('drops a single seeded track before it can switch to the foreground lookalike', () => {
+    const tr = new AnchorTracker();
+    const box = boxAt(30, 40);
+    const overlay: Scene = [{ kind: 'region', box, tone: 'guide', anchor: 'target' }];
+    tr.push(pair(30, 86), 100);
+    expect(tr.seed('target', box, 100)).toBe(true);
+    for (let i = 1; i <= 56; i++) {
+      tr.push(pair(30 + i, 86), 100 + i * 100);
+      if (i === 10) expect(resolveScene(overlay, tr, 1100, 100)).toHaveLength(1);
+    }
+    // The stationary front object is now the only visible patch.
+    tr.push(pair(null, 86), 5800);
+    expect(tr.get('target')).toBeNull();
+    expect(resolveScene(overlay, tr, 5800, 100)).toEqual([]);
+    expect(tr.seed('target', box, 100)).toBe(false);
+    expect(resolveScene([{ kind: 'marker', at: [500, 500], tone: 'guide' }], tr, 5800, 100)).toEqual([]);
+
+    tr.push(pair(100, 46), 5900);
+    expect(resolveScene(overlay, tr, 5900, 100)).toEqual([]);
+    const identified = boxAt(100, 40);
+    expect(tr.seed('target', identified, 5900)).toBe(true);
+    const fresh: Scene = [{ kind: 'region', box: identified, tone: 'guide', anchor: 'target' }];
+    expect(resolveScene(fresh, tr, 5900, 5900)).toMatchObject([{ box: identified }]);
+  });
+
+  it('rejects a lone anchor whose delayed answer predates a visible crossing', () => {
+    const tr = new AnchorTracker();
+    tr.push(pair(30, 86), 100);
+    for (let i = 1; i <= 56; i++) tr.push(pair(30 + i, 86), 100 + i * 100);
+    tr.push(pair(null, 86), 5800);
+    expect(tr.seed('target', boxAt(30, 40), 100)).toBe(false);
+    expect(tr.canPlace(5800, 100)).toBe(false);
+  });
+
+  it('prevents a delayed result that lost all points from drawing static geometry', () => {
+    const tr = new AnchorTracker();
+    const box = boxAt(40, 40);
+    const staticScene: Scene = [{ kind: 'region', box, tone: 'guide' }];
+    tr.push(frame(40, 40), 100);
+    tr.push(frame(40, 40, false), 200);
+    tr.push(frame(40, 40), 300);
+    expect(tr.seed('target', box, 100)).toBe(false);
+    expect(resolveScene(staticScene, tr, 300, 100)).toEqual([]);
+    expect(tr.seed('target', box, 300)).toBe(true);
+  });
+
+  it('does not follow an unseeded lookalike after a visible single-track occlusion', () => {
+    const tr = new AnchorTracker();
+    const box = boxAt(48, 40);
+    const overlay: Scene = [{ kind: 'region', box, tone: 'guide', anchor: 'target' }];
+    tr.push(pair(48, 96), 100);
+    expect(tr.seed('target', box, 100)).toBe(true);
+    for (let i = 1; i <= 11; i++) tr.push(pair(48, 96 - i * 4), 100 + i * 100);
+    // At complete overlap only the unseeded front object is visible.
+    tr.push(pair(null, 48), 1300);
+    for (let i = 1; i <= 5; i++) tr.push(pair(null, 48 - i * 4), 1300 + i * 100);
+    expect(resolveScene(overlay, tr, 1800, 100)).toEqual([]);
+    tr.push(pair(78, 26), 1900);
+    expect(resolveScene(overlay, tr, 1900, 100)).toEqual([]);
+    expect(tr.seed('target', box, 100)).toBe(false);
+    expect(tr.seed('target', boxAt(78, 40), 1900)).toBe(true);
+  });
+
   it('hides both identities when lookalikes meet and waits for fresh separated evidence', () => {
     const tr = new AnchorTracker();
     const y = 40;

@@ -24,6 +24,8 @@ export const TRACK_W = 160;
 export const TRACK_H = 120;
 /** Five missed samples at the normal 100 ms cadence break tracking continuity. */
 const FRAME_GAP_MS = 500;
+/** Normalized change against the original anchor patch that invalidates its observation. */
+const ANCHOR_PATCH_CHANGE = 0.08;
 
 export interface AnchorOptions {
   /** Points followed per anchor. */
@@ -69,6 +71,7 @@ interface Anchor {
   seeded: number;
   origin: GridBox;
   allowAlias: boolean;
+  patch: Float32Array;
 }
 
 /** A part that moves with its parent anchor: offset and size in units of the parent's width. */
@@ -171,7 +174,10 @@ export class AnchorTracker {
     for (let j = i + 1; j < this.samples.length && placed.size; j++) {
       const sample = this.samples[j]!;
       const next = j === this.samples.length - 1 && this.last ? this.last : pyramid(this.gray(sample.data), this.opts.levels);
+      const tracked = placed.size;
       this.advance(placed, prev, next, sample.t);
+      // A replayed observation that lost a track must not fall back to static coordinates.
+      if (placed.size < tracked) this.ambiguityAt = Math.max(this.ambiguityAt, sample.t);
       prev = next;
     }
     for (const [id, anchor] of placed) this.anchors.set(id, anchor);
@@ -188,7 +194,7 @@ export class AnchorTracker {
       .filter((p) => p.x >= px.x0 && p.x <= px.x1 && p.y >= px.y0 && p.y <= px.y1)
       .slice(0, this.opts.maxPoints);
     if (pts.length < this.opts.minPoints) return null;
-    return { cx: (px.x0 + px.x1) / 2, cy: (px.y0 + px.y1) / 2, w: px.x1 - px.x0, h: px.y1 - px.y0, pts, seeded: pts.length, origin: [y0, x0, y1, x1], allowAlias };
+    return { cx: (px.x0 + px.x1) / 2, cy: (px.y0 + px.y1) / 2, w: px.x1 - px.x0, h: px.y1 - px.y0, pts, seeded: pts.length, origin: [y0, x0, y1, x1], allowAlias, patch: this.patch(first.data, px) };
   }
 
   /**
@@ -275,7 +281,7 @@ export class AnchorTracker {
   }
 
   /** The box's look as PATCH×PATCH grey values, mean removed (light changes do not count). */
-  private patch(data: Uint8ClampedArray, b: { x0: number; y0: number; x1: number; y1: number }): Float32Array {
+  private patch(data: ArrayLike<number>, b: { x0: number; y0: number; x1: number; y1: number }): Float32Array {
     const out = new Float32Array(PATCH * PATCH);
     for (let j = 0; j < PATCH; j++)
       for (let i = 0; i < PATCH; i++) {
@@ -304,7 +310,20 @@ export class AnchorTracker {
 
   private advance(anchors: Map<string, Anchor>, prev: Gray[], next: Gray[], t: number): void {
     const lost = new Set<string>();
-    for (const [id, anchor] of anchors) if (!this.step(anchor, prev, next)) lost.add(id);
+    for (const [id, anchor] of anchors) {
+      if (!this.step(anchor, prev, next)) {
+        lost.add(id);
+        continue;
+      }
+      const { cx, cy, w, h, patch } = anchor;
+      const current = this.patch(next[0]!.data, { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 });
+      if (patchChange(patch, current) > ANCHOR_PATCH_CHANGE) {
+        // All of these anchors describe an older scene. Do not let surviving points keep it visible.
+        anchors.clear();
+        this.ambiguityAt = Math.max(this.ambiguityAt, t);
+        return;
+      }
+    }
     this.dropAmbiguous(anchors, t);
     for (const id of lost) anchors.delete(id);
   }
