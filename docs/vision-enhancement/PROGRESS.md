@@ -69,3 +69,9 @@
 - In the failing fixture at baseline `0670072`, a seeded texture moved into overlap with an identical, unseeded foreground object. When only the foreground object remained, the tracker still returned an anchor over it. A second crossing direction already lost the track correctly.
 - Anchor tracking now compares a motion-aligned, mean-removed patch with its seeded appearance. A substantial change invalidates the old scene, including its static overlays, and also rejects delayed results that would replay through that break. The tracked graphic stays hidden until a fresh observation. The existing two-anchor crossing behavior remained covered. Delayed observations that lose their anchor during replay also lose eligibility for static overlays.
 - All 122 local web tests passed. The normalized appearance threshold is a conservative starting point. Swaps that produce no observable pixel change are indistinguishable by this guard, and the false-loss rate needs recorded or physical testing. No webcam, poses, or Gemini requests were used.
+
+## Pixel-identical swap controls
+
+- Simulated a known ambiguous overlap followed by two identity assignments. The separated frames were byte-identical whether the objects kept or exchanged identities. Both runs kept the overlay hidden and refused to reseed from the pre-overlap observation.
+- In the no-cue control, the two objects exchanged identity between sampled frames without altering any pixels or preceding evidence. The tracker returned the same visible overlay as for an unchanged scene. No automatic suppression is possible from that pixel sequence alone. No application logic changed.
+- All 124 web tests passed. No webcam, pose work, or Gemini requests were used. Physical validation remains deferred.

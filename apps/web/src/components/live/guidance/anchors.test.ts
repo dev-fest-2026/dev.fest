@@ -65,6 +65,60 @@ const pair = (targetX: number | null, otherX: number, y = 40) => {
 };
 
 describe('AnchorTracker', () => {
+  it('keeps guidance hidden across either pixel-identical outcome of a known overlap', () => {
+    const carry = new AnchorTracker();
+    const swap = new AnchorTracker();
+    const before = boxAt(24, 40);
+    const overlay: Scene = [{ kind: 'region', box: before, tone: 'guide', anchor: 'target' }];
+    for (const tracker of [carry, swap]) {
+      tracker.push(pair(24, 76), 100);
+      expect(tracker.seed('target', before, 100)).toBe(true);
+      expect(tracker.seed('other', boxAt(76, 40), 100)).toBe(true);
+      expect(resolveScene(overlay, tracker, 100, 100)).toHaveLength(1);
+      for (let i = 1; i <= 13; i++) {
+        tracker.push(pair(24 + i * 2, 76 - i * 2), 100 + i * 100);
+      }
+      expect(resolveScene(overlay, tracker, 1400, 100)).toEqual([]);
+    }
+
+    // After overlap, hidden identity labels differ while the rendered pixels are identical.
+    for (let i = 1; i <= 13; i++) {
+      const left = 50 - i * 2;
+      const right = 50 + i * 2;
+      const stayed = pair(left, right);
+      const exchanged = pair(right, left);
+      // These histories first become pixel-identical once the textured rectangles separate.
+      if (right - left < SIZE) continue;
+      const at = 1400 + (i - 9) * 100;
+      expect(exchanged).toEqual(stayed);
+      carry.push(stayed, at);
+      swap.push(exchanged, at);
+      for (const tracker of [carry, swap]) {
+        expect(tracker.get('target')).toBeNull();
+        expect(resolveScene(overlay, tracker, at, 100)).toEqual([]);
+      }
+    }
+    for (const tracker of [carry, swap]) expect(tracker.seed('target', before, 100)).toBe(false);
+  });
+
+  it('cannot distinguish a swap between samples from an unchanged scene without a prior cue', () => {
+    const visible = pair(24, 76);
+    const swapped = pair(76, 24);
+    expect(swapped).toEqual(visible);
+
+    const overlay: Scene = [{ kind: 'region', box: boxAt(24, 40), tone: 'guide', anchor: 'target' }];
+    const display = (next: Uint8ClampedArray) => {
+      const tracker = new AnchorTracker();
+      tracker.push(visible, 100);
+      expect(tracker.seed('target', boxAt(24, 40), 100)).toBe(true);
+      tracker.push(next, 200);
+      return resolveScene(overlay, tracker, 200, 100);
+    };
+    const unchanged = display(visible);
+    expect(unchanged).toHaveLength(1);
+    expect(display(swapped)).toEqual(unchanged);
+  });
+
   it('drops a single seeded track before it can switch to the foreground lookalike', () => {
     const tr = new AnchorTracker();
     const box = boxAt(30, 40);
