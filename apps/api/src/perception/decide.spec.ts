@@ -77,11 +77,25 @@ describe('decide (observation phases)', () => {
     const unseen = frame({ criteria: statuses('NOT_VISIBLE', 'NOT_VISIBLE') });
     const [first, held, done] = run([ready, unseen, ready]);
     expect(first!.memory.streak).toEqual({ key: 'READY', count: 1, confirmed: false });
-    expect(held!).toMatchObject({ phase: 'IN_PROGRESS', message: null });
+    expect(held!).toMatchObject({ phase: 'UNCERTAIN', message: 'Show the whole work area to the camera.', highlights: [], guide: null });
     expect(held!.memory.streak).toEqual({ key: 'READY', count: 1, confirmed: false });
     expect(done!).toMatchObject({ phase: 'READY_TO_VERIFY', message: 'Looks done. Tap "Check my step".' });
     // A look that sees the step not done still cancels it.
     expect(run([ready, frame(), ready])[2]!.phase).toBe('IN_PROGRESS');
+  });
+
+  it('asks for better evidence during a pending mistake without counting the unclear look', () => {
+    const wrong = frame({ mistake: { ...premature, where: null } });
+    const unseen = frame({ criteria: statuses('NOT_VISIBLE', 'NOT_VISIBLE'), viewRequest: 'Show the target and its label together.' });
+    const [first, held, repeated, confirmed] = run([wrong, unseen, unseen, wrong]);
+    expect(first!.phase).toBe('IN_PROGRESS');
+    for (const r of [held, repeated]) {
+      expect(r).toMatchObject({
+        phase: 'UNCERTAIN', message: 'Show the target and its label together.', guide: null, mistake: null, highlights: [],
+      });
+      expect(r!.memory.streak).toEqual(first!.memory.streak);
+    }
+    expect(confirmed!.phase).toBe('MISTAKE');
   });
 
   it('unfinished work is in progress, never a mistake', () => {

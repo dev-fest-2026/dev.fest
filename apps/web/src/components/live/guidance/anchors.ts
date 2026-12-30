@@ -30,6 +30,7 @@ const ANCHOR_PATCH_CHANGE = 0.08;
 export interface AnchorOptions {
   /** Points followed per anchor. */
   maxPoints: number;
+  localSeedFeatures: boolean;
   /** A part on a parent is given up when its patch differs from the seeded one by more than this (0–1). */
   partChange: number;
   /** Fewer surviving points than this (or than minShare of the seeded ones) and the anchor is lost. */
@@ -44,6 +45,7 @@ export interface AnchorOptions {
 
 export const DEFAULT_ANCHOR_OPTIONS: AnchorOptions = {
   maxPoints: 30,
+  localSeedFeatures: false,
   partChange: 0.12,
   minPoints: 4,
   minShare: 0.3,
@@ -191,8 +193,25 @@ export class AnchorTracker {
     const px = { x0: (x0 / 1000) * this.w, x1: (x1 / 1000) * this.w, y0: (y0 / 1000) * this.h, y1: (y1 / 1000) * this.h };
     if (px.x1 - px.x0 < 2 || px.y1 - px.y0 < 2) return null;
     const side = Math.min(px.x1 - px.x0, px.y1 - px.y0);
-    const pts = goodFeatures(first, { max: 400, minDistance: Math.max(2, Math.min(6, side / 5)), quality: 0.02, border: 4 })
-      .filter((p) => p.x >= px.x0 && p.x <= px.x1 && p.y >= px.y0 && p.y <= px.y1)
+    const distance = Math.max(2, Math.min(6, side / 5));
+    let pts: Pt[];
+    if (this.opts.localSeedFeatures) {
+      // Keep the gradient window around the seed box without ranking against distant texture.
+      const x0 = Math.max(0, Math.floor(px.x0) - 4);
+      const y0 = Math.max(0, Math.floor(px.y0) - 4);
+      const w = Math.min(this.w, Math.ceil(px.x1) + 5) - x0;
+      const h = Math.min(this.h, Math.ceil(px.y1) + 5) - y0;
+      const data = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const start = (y0 + y) * this.w + x0;
+        data.set(first.data.subarray(start, start + w), y * w);
+      }
+      pts = goodFeatures({ data, w, h }, { max: 400, minDistance: distance, quality: 0.02, border: 4 })
+        .map(({ x, y }) => ({ x: x + x0, y: y + y0 }));
+    } else {
+      pts = goodFeatures(first, { max: 400, minDistance: distance, quality: 0.02, border: 4 });
+    }
+    pts = pts.filter((p) => p.x >= px.x0 && p.x <= px.x1 && p.y >= px.y0 && p.y <= px.y1)
       .slice(0, this.opts.maxPoints);
     if (pts.length < this.opts.minPoints) return null;
     return { cx: (px.x0 + px.x1) / 2, cy: (px.y0 + px.y1) / 2, w: px.x1 - px.x0, h: px.y1 - px.y0, pts, seeded: pts.length, origin: [y0, x0, y1, x1], allowAlias, patch: this.patch(first.data, px) };

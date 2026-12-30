@@ -111,6 +111,12 @@ describe('merging the two stages', () => {
     expect(mergeLook(report, { ...judgement, guide: { target: 'middle finger', motion: 'RAISE' } }).guide).toBeNull();
   });
 
+  it('does not place a whole-object target with ambiguous identity or unconfirmed presence', () => {
+    const hand = report.objects[0]!;
+    expect(locate({ ...report, objects: [hand, { ...hand, box2d: [5, 10, 20, 25] }] }, 'Hand')).toBeNull();
+    expect(locate({ ...report, objects: [{ ...hand, presence: 'NOT_VISIBLE' }] }, 'Hand')).toBeNull();
+  });
+
   it('a whole object or an only part is CLEAR; one of several similar parts is POSSIBLE', () => {
     expect(locate(report, 'Hand')).toMatchObject({ target: 'Hand', point: [500, 400], certainty: 'CLEAR' });
     expect(locate({ ...report, parts: [finger('thumb', 'extended', 600)] }, 'thumb')?.certainty).toBe('CLEAR');

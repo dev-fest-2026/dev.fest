@@ -65,6 +65,21 @@ const pair = (targetX: number | null, otherX: number, y = 40) => {
 };
 
 describe('AnchorTracker', () => {
+  it('seeds from local texture and requires a fresh seed after source occlusion', () => {
+    const tracker = new AnchorTracker(W, H, { localSeedFeatures: true });
+    tracker.push(cameraFrame(0, 0), 100);
+    expect(tracker.seed('target', boxAt(75, 60), 100)).toBe(true);
+    tracker.push(cameraFrame(3, -2), 200);
+    const position = centre(tracker.get('target')!.box);
+    expect(Math.abs(position.x - 92)).toBeLessThan(2);
+    expect(Math.abs(position.y - 82)).toBeLessThan(2);
+    tracker.push(cameraFrame(4, -2, true), 300);
+    expect(tracker.get('target')).toBeNull();
+    tracker.push(cameraFrame(4, -2), 400);
+    expect(tracker.get('target')).toBeNull();
+    expect(tracker.seed('target', boxAt(71, 62), 400)).toBe(true);
+  });
+
   it('keeps guidance hidden across either pixel-identical outcome of a known overlap', () => {
     const carry = new AnchorTracker();
     const swap = new AnchorTracker();

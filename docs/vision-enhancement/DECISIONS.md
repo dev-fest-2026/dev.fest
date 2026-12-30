@@ -10,3 +10,5 @@
 - Compare existing 640 px, larger full-frame and native-pixel ROI inputs in separate paired trials before adding a detector. If recognition still fails, compare YOLOE text and visual prompts while keeping tracking fixed. Delay WebXR until a repeatable drift case survives matched 2D tracking tests. See [research evidence](research/vision-bottlenecks.md) and [experiment order](evaluation/vision-comparisons.md).
 
 - Require replay causality, explicit evidence windows, and matching cached-input fingerprints before treating E0 as a baseline. Require valid primary result structure and checked-proof identity in the integration gate. Evaluate dynamic manual prompts on the target artifact before investing in browser integration. See the [second research pass](research/second-pass-audit.md).
+
+- Promote bounded full-frame heartbeat detail only behind the build flag. Keep hybrid ROI and reference reuse offline pending independent coverage and reliable registration in tighter views. Show the actual verification hold in the final replay. See [final prototype handoff](demo/final-prototype.md).

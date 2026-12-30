@@ -98,3 +98,17 @@
 
 - Independently reviewed all three native-resolution Drive photos and used IMG_9003 as the primary geometry reference. Manufacturer and image searches found no verified public host-board or revision match.
 - The offline matcher recovered R7 without a coarse detection, matched the prior D7 crop on one recording, and abstained on the second D7. Two synthetic negative controls abstained. Five observation requests were dispatched with zero verification requests. See the [reference ROI report](REFERENCE-ROI.md) for matched metrics and limits.
+
+## Final prototype checkpoint
+
+- The opt-in bounded heartbeat detail build passed independent web validation. The PCB PDF generated two steps and ran in the local browser. The recorded primary check encountered a network failure, the fallback rejected obscured evidence, and progress remained unchanged on reload. The edited demo and run evidence are in the [final prototype handoff](demo/final-prototype.md).
+
+- Clearer recorded proof passed both PCB steps on one pinned primary verifier. The completed attempt persisted after browser reload. The [updated demo and replay evidence](demo/final-prototype.md#clearer-frame-retry-and-verified-completion) preserve the original rejection sequence. Two verification requests were used and five remain.
+
+- The [contextual guidance checkpoint](demo/contextual-guidance.md) records the confirmed PCB suppression path and a clearer-view candidate that preserves pending confirmation. Ambiguous whole-object targets are suppressed. The completed demo and five-request verification reserve remain intact.
+
+- A capped [browser guidance replay](demo/contextual-guidance.md#targeted-browser-replay-and-spatial-diagnosis) confirmed the pending-streak clearer-view warning. Recorded LK tests exposed tiny direct-anchor failures and showed what manually seeded parent regions can recover. The renderer now requires independent support for explicit destination arrows. Five verification requests remain.
+
+## Publication check (VISION-HANDOFF)
+
+The coordinator checked the working changes on top of 854e03f with local Vitest (123 API and 127 web), Node's offline vision scripts (14), and the API end-to-end suite (37 against an isolated PostgreSQL test database). All 301 tests passed. Both application TypeScript checks passed. These checks used mocked or recorded evidence. Live camera performance and physical placement still require independent review.

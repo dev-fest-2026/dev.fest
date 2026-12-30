@@ -1,3 +1,4 @@
+import { resolveRegisteredArrow } from '../../../../scripts/registered-arrow';
 import { describe, expect, it } from 'vitest';
 import { drawScene, TONE_COLOR, type Ctx } from './draw';
 import type { AnchorTracker } from './anchors';
@@ -110,6 +111,18 @@ describe('anchored primitives', () => {
     expect(resolveScene(scene, null, 100, 50).map((p) => p.kind)).toEqual(['badge']);
   });
 
+  it('moves installation arrow endpoints independently and hides the arrow on endpoint loss', () => {
+    const states: Record<string, unknown> = {
+      part: { origin: [100, 100, 200, 200], box: [100, 200, 200, 300], confidence: 0.8 },
+      site: { origin: [400, 500, 500, 600], box: [420, 490, 520, 590], confidence: 0.6 },
+    };
+    const tracker = { canPlace: () => true, get: (id: string) => states[id] ?? null } as unknown as AnchorTracker;
+    const arrow: Scene = [{ kind: 'arrow', from: [150, 150], to: [450, 550], tone: 'guide', anchor: 'part', destinationAnchor: 'site' }];
+    expect(resolveScene(arrow, tracker, 100, 50)).toMatchObject([{ from: [150, 250], to: [470, 540] }]);
+    delete states.site;
+    expect(resolveScene(arrow, tracker, 100, 50)).toEqual([]);
+  });
+
   it('highlights are tied to an anchor only when one is tracked', () => {
     const scene = highlightsScene([{ label: 'a', box2d: [1, 2, 3, 4] }, { label: 'b', box2d: [1, 2, 3, 4] }], 'guide', (l) => l === 'a');
     expect(scene.map((p) => ('anchor' in p ? p.anchor : undefined))).toEqual(['a', undefined]);
@@ -122,5 +135,22 @@ describe('trackedAlpha', () => {
     expect(trackedAlpha(0.6)).toBeCloseTo(1);
     expect(trackedAlpha(0.45)).toBeCloseTo(0.5);
     expect(trackedAlpha(0.3)).toBe(0.25);
+  });
+});
+
+describe('offline registered destination', () => {
+  it('keeps the current destination fixed while the source moves and hides on either loss', () => {
+    const sourceBox = [100, 100, 200, 200] as [number, number, number, number];
+    const movedBox = [100, 190, 200, 290] as [number, number, number, number];
+    const box = [420, 490, 520, 590] as [number, number, number, number];
+    const source = { get: () => ({ origin: sourceBox, box: movedBox, confidence: 0.7 }), canPlace: () => true, clearViewPrompt: null };
+    const destination = { timestampMs: 100, projectedBox: box, projectedPoint: [455, 565] as [number, number] };
+    expect(resolveRegisteredArrow(source, 'led', [150, 150], 90, 100, destination)).toMatchObject({
+      from: [150, 240], to: [455, 565],
+    });
+    expect(resolveRegisteredArrow({ ...source, get: () => null }, 'led', [150, 150], 90, 100, destination)).toBeNull();
+    expect(resolveRegisteredArrow(source, 'led', [150, 150], 90, 100, null)).toBeNull();
+    expect(resolveRegisteredArrow(source, 'led', [150, 150], 90, 101, destination)).toBeNull();
+    expect(resolveRegisteredArrow({ ...source, canPlace: () => false }, 'led', [150, 150], 90, 100, destination)).toBeNull();
   });
 });

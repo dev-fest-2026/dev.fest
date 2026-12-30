@@ -48,6 +48,7 @@ export function decideReferenceCrop({
   mask,
   board,
   box,
+  boardPoint,
   target,
 }) {
   const inliers = matches.filter((_, i) => Boolean(mask[i]));
@@ -114,6 +115,17 @@ export function decideReferenceCrop({
   const projectedBox = normBox(bounds(mapped), query.width, query.height);
   if (projectedBox.some((v) => v < 0 || v > 1000))
     return reject('Footprint falls outside the current image');
+  let projectedPoint;
+  if (boardPoint) {
+    const onPlane = atPixels(boardPoint, reference);
+    const mappedPoint = inside(onPlane) ? projectPoint(matrix, onPlane) : null;
+    if (mappedPoint) {
+      const [x, y] = mappedPoint;
+      if (x >= 0 && x <= query.width && y >= 0 && y <= query.height) {
+        projectedPoint = [(y * 1000) / query.height, (x * 1000) / query.width];
+      }
+    }
+  }
   const crop = proposeNativeCrop({
     width: query.nativeWidth,
     height: query.nativeHeight,
@@ -121,7 +133,7 @@ export function decideReferenceCrop({
     objects: [{ label: target, presence: 'PRESENT', box2d: projectedBox }],
   });
   return crop
-    ? { ...stats, crop, projectedBox, projectedBoard }
+    ? { ...stats, crop, projectedBox, projectedBoard, ...(projectedPoint ? { projectedPoint } : {}) }
     : reject('Projected ROI is too large');
 }
 
@@ -220,36 +232,117 @@ export function registerReference(cv, reference, query, annotation) {
         from: point(a.keypoints, i),
         to: point(b.keypoints, j),
       }));
-    if (matches.length < 12)
-      return { matches, mask: [], reason: 'Too few mutual feature matches' };
-    const src = keep(
+    return fitReferenceMatches(cv, matches, keep);
+  } finally {
+    for (const value of owned.reverse()) value.delete();
+  }
+}
+
+function fitReferenceMatches(cv, matches, keep) {
+  if (matches.length < 12)
+    return { matches, mask: [], reason: 'Too few mutual feature matches' };
+  const src = keep(
+    cv.matFromArray(
+      matches.length,
+      1,
+      cv.CV_32FC2,
+      matches.flatMap((m) => m.from),
+    ),
+  );
+  const dst = keep(
+    cv.matFromArray(
+      matches.length,
+      1,
+      cv.CV_32FC2,
+      matches.flatMap((m) => m.to),
+    ),
+  );
+  const inliers = keep(new cv.Mat());
+  const matrix = keep(cv.findHomography(src, dst, cv.RANSAC, 3, inliers));
+  if (matrix.empty()) return { matches, mask: [], reason: 'No homography' };
+  const inverse = keep(new cv.Mat());
+  if (!cv.invert(matrix, inverse))
+    return { matches, mask: [], reason: 'Singular homography' };
+  return {
+    matches,
+    mask: Array.from(inliers.data),
+    matrix: Array.from(matrix.data64F),
+    inverse: Array.from(inverse.data64F),
+  };
+}
+
+/** Carry only accepted reference points through a forward/backward flow check on the current frame. */
+export function trackReferenceMatches(cv, previous, query, prior) {
+  const candidates = prior.matches.filter((_, index) => prior.mask[index]);
+  const reject = (reason) => ({ matches: [], mask: [], reason });
+  if (candidates.length < 12) return reject('Too few previous inliers');
+  const owned = [];
+  const keep = (value) => (owned.push(value), value);
+  try {
+    const previousImage = keep(
       cv.matFromArray(
-        matches.length,
-        1,
-        cv.CV_32FC2,
-        matches.flatMap((m) => m.from),
+        previous.height,
+        previous.width,
+        cv.CV_8UC1,
+        previous.pixels,
       ),
     );
-    const dst = keep(
+    const currentImage = keep(
+      cv.matFromArray(query.height, query.width, cv.CV_8UC1, query.pixels),
+    );
+    const original = keep(
       cv.matFromArray(
-        matches.length,
+        candidates.length,
         1,
         cv.CV_32FC2,
-        matches.flatMap((m) => m.to),
+        candidates.flatMap((m) => m.to),
       ),
     );
-    const inliers = keep(new cv.Mat());
-    const matrix = keep(cv.findHomography(src, dst, cv.RANSAC, 3, inliers));
-    if (matrix.empty()) return { matches, mask: [], reason: 'No homography' };
-    const inverse = keep(new cv.Mat());
-    if (!cv.invert(matrix, inverse))
-      return { matches, mask: [], reason: 'Singular homography' };
-    return {
-      matches,
-      mask: Array.from(inliers.data),
-      matrix: Array.from(matrix.data64F),
-      inverse: Array.from(inverse.data64F),
-    };
+    const moved = keep(new cv.Mat()),
+      status = keep(new cv.Mat()),
+      error = keep(new cv.Mat());
+    const back = keep(new cv.Mat()),
+      backStatus = keep(new cv.Mat()),
+      backError = keep(new cv.Mat());
+    cv.calcOpticalFlowPyrLK(
+      previousImage,
+      currentImage,
+      original,
+      moved,
+      status,
+      error,
+    );
+    cv.calcOpticalFlowPyrLK(
+      currentImage,
+      previousImage,
+      moved,
+      back,
+      backStatus,
+      backError,
+    );
+    const matches = [];
+    for (const [i, { from, to }] of candidates.entries()) {
+      if (!status.data[i] || !backStatus.data[i]) continue;
+      const x = moved.data32F[2 * i],
+        y = moved.data32F[2 * i + 1];
+      const roundTrip = Math.hypot(
+        back.data32F[2 * i] - to[0],
+        back.data32F[2 * i + 1] - to[1],
+      );
+      if (
+        roundTrip > 1.5 ||
+        Math.hypot(x - to[0], y - to[1]) > 48 ||
+        x < 0 ||
+        y < 0 ||
+        x >= query.width ||
+        y >= query.height
+      )
+        continue;
+      matches.push({ from, to: [x, y] });
+    }
+    if (matches.length < 0.65 * candidates.length)
+      return reject('Tracking lost board support');
+    return fitReferenceMatches(cv, matches, keep);
   } finally {
     for (const value of owned.reverse()) value.delete();
   }

@@ -13,6 +13,7 @@ describe('live guidance advice', () => {
       text: 'Show the work area.',
     });
     expect(nextAdvice(blocked, { phase: 'UNCERTAIN', message: null })).toBe(blocked);
+    expect(nextAdvice(blocked, { phase: 'UNCERTAIN', message: 'Show the work area.' })).toBe(blocked);
     expect(nextAdvice(blocked, { phase: 'READY_TO_VERIFY', message: 'Looks done.' })?.title)
       .toBe('Looks done');
   });

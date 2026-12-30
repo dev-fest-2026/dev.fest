@@ -26,10 +26,14 @@ describe('guidance rules', () => {
   });
 
   it('shows the target and its movement only once confirmed, tied to the target anchor', () => {
-    const shown = guidanceScene(obs(), true);
+    expect(kinds(guidanceScene(obs(), true))).toEqual(['region']);
+    const destination: ObservationResult['highlights'][number] = { label: 'mount', box2d: [300, 500, 500, 700] };
+    const shown = guidanceScene(obs({ highlights: [destination] }), true);
     expect(kinds(shown)).toEqual(['region', 'arrow']);
     expect(shown[0]).toMatchObject({ label: 'Left panel: move', anchor: TARGET_ANCHOR });
-    expect(shown[1]).toMatchObject({ from: [400, 200], to: [400, 600] });
+    expect(shown[1]).toMatchObject({ from: [400, 200], to: [400, 600], destinationAnchor: 'object:0' });
+    expect(placeScene(shown, (id) => id === TARGET_ANCHOR, true).map((p) => p.kind)).toEqual(['region']);
+    expect(kinds(guidanceScene(obs({ highlights: [destination, destination] }), true))).toEqual(['region']);
     expect(guidanceScene(obs(), false)).toEqual([{ kind: 'region', box: [100, 100, 700, 400], tone: 'guide', label: 'panel', anchor: 'object:0' }]);
   });
 
@@ -60,7 +64,7 @@ describe('guidance rules', () => {
   });
 
   it('untracked graphics show only while the picture matches; tracked ones and badges always', () => {
-    const scene = [...guidanceScene(obs(), true), { kind: 'badge' as const, text: 'x', tone: 'caution' as const }];
+    const scene = [...guidanceScene(obs({ guide: { ...guide, goal: null, motion: 'RAISE' } }), true), { kind: 'badge' as const, text: 'x', tone: 'caution' as const }];
     expect(kinds(placeScene(scene, (a) => a === TARGET_ANCHOR, false))).toEqual(['region', 'arrow', 'badge']);
     expect(kinds(placeScene(scene, () => false, false))).toEqual(['badge']);
     const still = placeScene(scene, () => false, true);

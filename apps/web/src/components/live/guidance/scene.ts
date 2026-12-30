@@ -29,7 +29,7 @@ interface Placed {
 export type Primitive =
   | ({ kind: 'region'; box: GridBox } & Placed)
   | ({ kind: 'marker'; at: GridPoint } & Placed)
-  | ({ kind: 'arrow'; from: GridPoint; to: GridPoint } & Placed)
+  | ({ kind: 'arrow'; from: GridPoint; to: GridPoint; destinationAnchor?: string } & Placed)
   | ({ kind: 'rotate'; at: GridPoint; radius: number; clockwise: boolean } & Placed)
   /** Not attached to a place: a status line at the top of the view. */
   | { kind: 'badge'; text: string; tone: Tone };

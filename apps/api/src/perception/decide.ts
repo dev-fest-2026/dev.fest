@@ -195,16 +195,16 @@ export function decide(
 
   // A look that cannot see the step's part neither confirms nor cancels a pending "looks done" or
   // mistake: the streak waits for a look that can see (Arduino run 6: Flash Lite, blind to a tiny
-  // part, reset Live's READY every time). Nothing is said meanwhile; the person keeps working.
+  // part, reset Live's READY every time). Ask for a clearer view without moving the streak.
   const pending = previous?.streak;
   if (key === 'UNSEEN' && pending && !pending.confirmed && GATED_KEY.test(pending.key)) {
     return {
       candidate,
       result: {
         stepId: step.id,
-        phase: 'IN_PROGRESS',
-        message: null,
-        highlights,
+        phase: 'UNCERTAIN',
+        message,
+        highlights: [],
         mistake: null,
         observedState: raw.observedState.trim(),
         change,

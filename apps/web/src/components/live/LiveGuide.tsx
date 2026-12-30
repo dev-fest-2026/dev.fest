@@ -16,7 +16,7 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
-import type { ObservationPhase, ObservationResult, TaskStep } from '@guidelens/shared';
+import { OBSERVE_FRAME_MAX_BYTES, type ObservationPhase, type ObservationResult, type TaskStep } from '@guidelens/shared';
 import { attemptKeys, useAiUsage, useObserveStep } from '@/lib/attempts';
 import { measureQuality } from '../camera/quality';
 import { CAMERA_PROBLEMS, useCamera } from '../camera/useCamera';
@@ -40,6 +40,7 @@ import type { VoiceControl } from './useVoice';
  * approves.
  */
 const SETTINGS = lookSettingsFromEnv();
+const DETAILED_OBSERVATIONS = process.env.NEXT_PUBLIC_OBSERVE_DETAIL === '1';
 
 function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
   canvas.width = THUMB_W;
@@ -52,13 +53,25 @@ function sample(video: HTMLVideoElement, canvas: HTMLCanvasElement): Thumb {
   return out;
 }
 
-function jpeg(video: HTMLVideoElement, maxWidth: number, quality: number): Promise<Blob | null> {
+function jpeg(video: HTMLVideoElement, maxWidth: number, quality: number, byteLimit?: number): Promise<Blob | null> {
   const scale = Math.min(1, maxWidth / video.videoWidth);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(video.videoWidth * scale);
   canvas.height = Math.round(video.videoHeight * scale);
   canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+  return new Promise((resolve) => canvas.toBlob((blob) => {
+    if (!byteLimit || (blob && blob.size <= byteLimit)) {
+      resolve(blob);
+      return;
+    }
+    // Keep the same captured pixels and timestamp when the detail JPEG is too large.
+    const fallback = document.createElement('canvas');
+    const fallbackScale = Math.min(1, 640 / canvas.width);
+    fallback.width = Math.round(canvas.width * fallbackScale);
+    fallback.height = Math.round(canvas.height * fallbackScale);
+    fallback.getContext('2d')!.drawImage(canvas, 0, 0, fallback.width, fallback.height);
+    fallback.toBlob((smaller) => resolve(smaller && smaller.size <= byteLimit ? smaller : null), 'image/jpeg', quality);
+  }, 'image/jpeg', quality));
 }
 
 async function base64(blob: Blob): Promise<string> {
@@ -191,7 +204,9 @@ export function LiveGuide({ attemptId, step, stepNumber, total, setup, showSetup
         if (quality.tooDark) return { skipped: 'dark' };
         if (quality.blurry) return { skipped: 'blurry' };
         captureAt.current = performance.now();
-        const blob = await jpeg(video, 640, 0.75);
+        const detail = DETAILED_OBSERVATIONS && observer.settings.mode === 'heartbeat';
+        // Leave room for the base64 padding enforced by the API schema.
+        const blob = detail ? await jpeg(video, 1280, 0.75, OBSERVE_FRAME_MAX_BYTES - 2) : await jpeg(video, 640, 0.75);
         return blob ? { frame: await base64(blob) } : { skipped: 'blurry' };
       },
       // Evidence of the action between looks: smaller, and no quality gate (a blurred hand still shows motion).

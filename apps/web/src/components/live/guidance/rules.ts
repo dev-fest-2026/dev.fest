@@ -44,7 +44,7 @@ export function agrees(a: Guide | null | undefined, b: Guide | null | undefined)
 }
 
 /** A part and its movement, in one tone, tied to one anchor: used for the next action and for a fix. */
-function partPrimitives(g: SpatialPart, tone: Primitive['tone'], anchor: string): Primitive[] {
+function partPrimitives(g: SpatialPart, tone: Primitive['tone'], anchor: string, destinations: ReturnType<typeof objectAnchors>): Primitive[] {
   const [y0, x0, y1, x1] = g.box2d;
   const verb = VERB[g.motion];
   const label = verb ? `${g.target}: ${verb}` : g.target;
@@ -52,7 +52,19 @@ function partPrimitives(g: SpatialPart, tone: Primitive['tone'], anchor: string)
   // Without a goal, raise/lower still have an obvious direction: about one box height up or down.
   const goal: GridPoint | null =
     g.goal ?? (g.motion === 'RAISE' ? [g.point[0] - (y1 - y0), g.point[1]] : g.motion === 'LOWER' ? [g.point[0] + (y1 - y0), g.point[1]] : null);
-  if (LINEAR.includes(g.motion) && goal) out.push({ kind: 'arrow', from: g.point, to: goal, tone, anchor });
+  if (LINEAR.includes(g.motion) && goal) {
+    if (!g.goal) {
+      out.push({ kind: 'arrow', from: g.point, to: goal, tone, anchor });
+    } else {
+      const contains = ([y0, x0, y1, x1]: GridBox, [y, x]: GridPoint) => y > y0 && y < y1 && x > x0 && x < x1;
+      const matches = destinations.filter(({ box2d }) => contains(box2d, goal) && !contains(box2d, g.point));
+      // An explicit destination needs independent current support. A board containing both
+      // endpoints cannot act as evidence that a separately moved part and its site move together.
+      if (matches.length === 1) {
+        out.push({ kind: 'arrow', from: g.point, to: goal, tone, anchor, destinationAnchor: matches[0]!.id });
+      }
+    }
+  }
   else if (g.motion === 'ROTATE_CW' || g.motion === 'ROTATE_CCW') {
     const radius = Math.min(120, Math.max(25, (x1 - x0) / 2));
     out.push({ kind: 'rotate', at: g.point, radius, clockwise: g.motion === 'ROTATE_CW', tone, anchor });
@@ -88,9 +100,9 @@ export function guidanceScene(obs: ObservationResult, showGuide: boolean): Scene
     case 'UNCERTAIN':
       return [{ kind: 'badge', text: obs.message ?? 'Show the work area clearly to the camera', tone: 'caution' }];
     case 'MISTAKE':
-      return obs.mistake?.where ? partPrimitives(obs.mistake.where, 'wrong', MISTAKE_ANCHOR) : objects('guide');
+      return obs.mistake?.where ? partPrimitives(obs.mistake.where, 'wrong', MISTAKE_ANCHOR, objectAnchors(obs.highlights)) : objects('guide');
     default:
-      return obs.guide && showGuide ? partPrimitives(obs.guide, 'guide', TARGET_ANCHOR) : objects('guide');
+      return obs.guide && showGuide ? partPrimitives(obs.guide, 'guide', TARGET_ANCHOR, objectAnchors(obs.highlights)) : objects('guide');
   }
 }
 
@@ -116,6 +128,9 @@ export function parentFor(part: GridBox, objects: { label: string; box2d: GridBo
 export function placeScene(scene: Scene, tracked: (anchor: string) => boolean, pictureMatches: boolean): Scene {
   return scene.flatMap((p): Primitive[] => {
     if (p.kind === 'badge') return [p];
+    if (p.kind === 'arrow' && p.destinationAnchor) {
+      return p.anchor && tracked(p.anchor) && tracked(p.destinationAnchor) ? [p] : [];
+    }
     if (p.anchor && tracked(p.anchor)) return [p];
     return pictureMatches ? [{ ...p, anchor: undefined }] : [];
   });

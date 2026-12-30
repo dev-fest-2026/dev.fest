@@ -94,13 +94,22 @@ export function trackedAlpha(confidence: number): number {
   return Math.min(1, Math.max(0.25, (confidence - 0.3) / 0.3));
 }
 
-export function resolveScene(scene: Scene, tracker: AnchorTracker | null, now: number, capturedAt?: number): Scene {
+export function resolveScene(scene: Scene, tracker: Pick<AnchorTracker, 'get' | 'canPlace' | 'clearViewPrompt'> | null, now: number, capturedAt?: number): Scene {
   if (capturedAt !== undefined && (tracker?.clearViewPrompt || !tracker?.canPlace(now, capturedAt))) {
     return scene.filter((p) => p.kind === 'badge' && p.tone === 'caution');
   }
-  return scene.flatMap((p) => {
-    if (p.kind === 'badge' || !p.anchor) return [p];
+  return scene.flatMap((p): Primitive[] => {
+    if (p.kind === 'badge') return [p];
+    if (!p.anchor) return p.kind === 'arrow' && p.destinationAnchor ? [] : [p];
     const state = tracker?.get(p.anchor);
-    return state ? [{ ...follow(p, state.origin, state.box), alpha: trackedAlpha(state.confidence) }] : [];
+    if (!state) return [];
+    if (p.kind === 'arrow' && p.destinationAnchor) {
+      const destination = tracker?.get(p.destinationAnchor);
+      if (!destination) return [];
+      const sourceArrow = follow(p, state.origin, state.box);
+      const end = follow({ kind: 'marker', at: p.to, tone: p.tone }, destination.origin, destination.box);
+      return [{ ...sourceArrow, to: end.at, alpha: trackedAlpha(Math.min(state.confidence, destination.confidence)) }];
+    }
+    return [{ ...follow(p, state.origin, state.box), alpha: trackedAlpha(state.confidence) }];
   });
 }

@@ -11,10 +11,12 @@ export function nextAdvice(
     return result.message
       ? { severity: 'error', title: 'Fix this', text: result.message }
       : before?.severity === 'error' ? before : null;
-  if (result.phase === 'UNCERTAIN')
+  if (result.phase === 'UNCERTAIN') {
+    if (before?.severity === 'warning' && before.text === result.message) return before;
     return result.message
       ? { severity: 'warning', title: 'Can’t see it clearly', text: result.message }
       : before?.severity === 'warning' ? before : null;
+  }
   // A look can stop reporting a mistake without seeing the correction.
   if (result.phase === 'READY_TO_VERIFY')
     return { severity: 'success', title: 'Looks done', text: 'Hold still and tap “Check my step”.' };

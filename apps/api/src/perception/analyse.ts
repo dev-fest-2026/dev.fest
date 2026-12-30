@@ -138,7 +138,9 @@ export function locate(report: PartsReport, target: string) {
     return { target: p.part, point: p.point, box2d: p.box2d, certainty: siblings > 1 ? ('POSSIBLE' as const) : ('CLEAR' as const), sure: p.sure };
   }
   if (loose.length > 1) return null; // ambiguous name: no graphic is better than a wrong one
-  const object = report.objects.find((o) => norm(o.label) === t);
+  const matches = report.objects.filter((o) => norm(o.label) === t);
+  const object = matches.length === 1 ? matches[0] : undefined;
+  if (object?.presence !== 'PRESENT') return null;
   if (!object?.box2d || object.box2d.length !== 4) return null;
   const [y0, x0, y1, x1] = object.box2d as [number, number, number, number];
   return { target: object.label, point: [(y0 + y1) / 2, (x0 + x1) / 2], box2d: object.box2d, certainty: 'CLEAR' as const, sure: true };

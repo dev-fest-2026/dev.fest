@@ -38,6 +38,13 @@ test('projects a reference-only footprint using distributed board landmarks', ()
   assert.deepEqual(r.crop, { left: 375, top: 385, width: 256, height: 256 });
 });
 
+test('projects the annotated board-plane point separately from the crop center', () => {
+  const result = decideReferenceCrop({ ...input, boardPoint: [400, 350] });
+  assert.deepEqual(result.crop, decideReferenceCrop(input).crop);
+  assert.deepEqual(result.projectedPoint, [373.4375, 415.625]);
+  assert.equal(decideReferenceCrop({ ...input, boardPoint: [15, 350] }).projectedPoint, undefined);
+});
+
 test('rejects local-only support and weak agreement', () => {
   assert.match(
     decideReferenceCrop({ ...input, matches: matches.map(() => matches[0]) })
